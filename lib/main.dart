@@ -182,6 +182,13 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
   }
 
   Future<void> restoreWorkspace() async {
+    workspace = {'drafts': <String, dynamic>{}};
+    clip = null;
+    clipCustomer = null;
+    clipId = null;
+    size = 0;
+    seconds = 0;
+    consent = false;
     final f = await LocalState.workspaceFile(scope);
     if (await f.exists()) {
       workspace = Map<String, dynamic>.from(
@@ -293,6 +300,14 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
       await fn();
     } on Failure catch (e) {
       if (e.status == 401) {
+        try {
+          if (recording) {
+            await stopRecording();
+          }
+          await saveWorkspace();
+        } catch (_) {
+          /* 保留文件，下一次原账号登录后核对。 */
+        }
         api = null;
         await LocalState.clearSession(host.text, account.text.trim());
       }
@@ -1418,11 +1433,11 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
     ),
     row(
       '服务与版本',
-      'App 1.2.0 (3) · 直接连接云端',
+      'App 1.2.0 (4) · 直接连接云端',
       () => showAboutDialog(
         context: context,
         applicationName: '智策现场',
-        applicationVersion: '1.2.0 (3)',
+        applicationVersion: '1.2.0 (4)',
         children: [Text('服务：${api!.server}\n录音已获同意后开始；强退无法保证连续录制。')],
       ),
     ),

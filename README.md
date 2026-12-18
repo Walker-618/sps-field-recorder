@@ -1,6 +1,6 @@
 # Field Recorder
 
-Flutter 3.50.3 · iOS 15+ · 1.2.0+3 · Android scaffold
+Flutter 3.50.3 · iOS 15+ · 1.2.0+4 · Android scaffold
 
 面向已部署兼容服务的纯原生顾问客户端（不依赖手机网页，无需配对码）。支持构建时通过 `--dart-define=DEFAULT_SERVER_URL=https://...` 注入企业服务地址（公开源码仓库不写死私有地址）；首次登录后保持会话，iOS 令牌放 Keychain，日常打开进入今日 / 客户 / 方案 / 我的。
 
