@@ -154,6 +154,69 @@ class FieldApi {
         ),
       );
 
+  Future<List<Map<String, dynamic>>> followups(String customer) async =>
+      (await send(
+        http.Request('GET', endpoint('customers/$customer/followups')),
+      ) as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+
+  Future<List<Map<String, dynamic>>> tasks(String customer) async =>
+      (await send(
+        http.Request('GET', endpoint('customers/$customer/tasks')),
+      ) as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+
+  Future<Map<String, dynamic>> today() async => Map<String, dynamic>.from(
+    await send(http.Request('GET', endpoint('tasks/today'))),
+  );
+
+  Future<void> saveFollowup(
+    String customer,
+    Map<String, dynamic> body,
+    String key,
+  ) async {
+    await post('customers/$customer/followups', body, key);
+  }
+
+  Future<void> saveTask(
+    String customer,
+    String content,
+    String day,
+    String key,
+  ) async {
+    await post('customers/$customer/tasks', {
+      'content': content,
+      'due_date': day,
+    }, key);
+  }
+
+  Future<void> completeTask(String task) async {
+    await post('tasks/$task/complete', {});
+  }
+
+  Future<String> dictate(File file, String customer) async {
+    final request =
+        http.MultipartRequest('POST', endpoint('customers/$customer/dictation'))
+          ..fields['consent'] = 'true'
+          ..files.add(await http.MultipartFile.fromPath('audio', file.path));
+    final response = await send(request);
+    if (response['customer_id'] != customer || response['submitted'] != false) {
+      throw const Failure('转写回执与客户不匹配，请保留草稿并重试');
+    }
+    return response['text'] as String;
+  }
+
+  Future<List<int>> audio(String id) async {
+    final request = http.Request('GET', endpoint('sessions/$id/audio'))
+      ..followRedirects = false
+      ..headers['Authorization'] = 'Bearer $_token';
+    final response = await client
+        .send(request)
+        .timeout(const Duration(minutes: 2));
+    if (response.statusCode != 200) {
+      throw Failure('原音读取失败', response.statusCode);
+    }
+    return response.stream.toBytes();
+  }
+
   Future<Map<String, dynamic>> session(String id) async =>
       Map<String, dynamic>.from(
         await send(http.Request('GET', endpoint('sessions/$id'))),
