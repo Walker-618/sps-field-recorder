@@ -36,6 +36,7 @@ class _ReportEditorState extends State<ReportEditor> {
   int index = 0;
   Timer? autosave;
   String persisted = '';
+  Future<void> draftWrites = Future.value();
   Future<File> draftFile() => LocalState.file(
     'report-${Uri.encodeComponent('${widget.api.server.origin}|${widget.api.userId}|${widget.sessionId}|${widget.audience}')}.json',
   );
@@ -43,8 +44,16 @@ class _ReportEditorState extends State<ReportEditor> {
     if (!dirty || draft == null) return;
     final content = jsonEncode(draft);
     if (content == persisted) return;
-    await (await draftFile()).writeAsString(content, flush: true);
     persisted = content;
+    draftWrites = draftWrites.catchError((_) {}).then((_) async {
+      await (await draftFile()).writeAsString(content, flush: true);
+    });
+    try {
+      await draftWrites;
+    } catch (_) {
+      persisted = '';
+      rethrow;
+    }
   }
 
   bool busy = false, dirty = false, preview = false;
@@ -173,6 +182,7 @@ class _ReportEditorState extends State<ReportEditor> {
     if (discard) {
       dirty = false;
       autosave?.cancel();
+      await draftWrites.catchError((_) {});
       final local = await draftFile();
       if (await local.exists()) await local.delete();
     }
@@ -410,6 +420,7 @@ class _ReportEditorState extends State<ReportEditor> {
       );
       dirty = false;
       autosave?.cancel();
+      await draftWrites.catchError((_) {});
       final local = await draftFile();
       if (await local.exists()) await local.delete();
       if (mounted) Navigator.pop(context, saved);
