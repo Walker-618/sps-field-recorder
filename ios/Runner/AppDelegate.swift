@@ -2,6 +2,7 @@ import Flutter
 import UIKit
 import Security
 import QuickLook
+import AVFoundation
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
@@ -26,6 +27,7 @@ import QuickLook
 
 final class SPSNativeBridge: NSObject, FlutterPlugin, QLPreviewControllerDataSource {
   private var previewURL: URL?
+  private var audioPlayer: AVAudioPlayer?
   private let query: [String: Any] = [
     kSecClass as String: kSecClassGenericPassword,
     kSecAttrService as String: "sps.advisor.session",
@@ -37,6 +39,33 @@ final class SPSNativeBridge: NSObject, FlutterPlugin, QLPreviewControllerDataSou
   }
   func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     switch call.method {
+    case "openURL":
+      guard let raw = call.arguments as? String, let url = URL(string: raw), url.scheme == "https" || url.scheme == "http", url.user == nil, url.password == nil else { result(false); return }
+      DispatchQueue.main.async { UIApplication.shared.open(url, options: [:]) { result($0) } }
+    case "audioLoad":
+      guard let path = call.arguments as? String else { result(false); return }
+      let url = URL(fileURLWithPath: path).resolvingSymlinksInPath()
+      guard url.path.hasPrefix(NSHomeDirectory() + "/"), FileManager.default.fileExists(atPath: url.path) else { result(FlutterError(code: "file", message: "原音文件不可用", details: nil)); return }
+      do {
+        audioPlayer?.stop()
+        try AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
+        try AVAudioSession.sharedInstance().setActive(true)
+        audioPlayer = try AVAudioPlayer(contentsOf: url)
+        audioPlayer?.prepareToPlay()
+        result(["duration": audioPlayer?.duration ?? 0])
+      } catch { result(FlutterError(code: "audio", message: "无法读取此音频格式", details: nil)) }
+    case "audioPlay": result(audioPlayer?.play() ?? false)
+    case "audioPause": audioPlayer?.pause(); result(true)
+    case "audioStop":
+      if audioPlayer != nil {
+        audioPlayer?.stop(); audioPlayer = nil
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+      }
+      result(true)
+    case "audioSeek":
+      if let value = call.arguments as? NSNumber, let player = audioPlayer { player.currentTime = min(max(0, value.doubleValue), player.duration) }
+      result(true)
+    case "audioState": result(["position": audioPlayer?.currentTime ?? 0, "duration": audioPlayer?.duration ?? 0, "playing": audioPlayer?.isPlaying ?? false])
     case "storeSession":
       guard let value = call.arguments as? String, let data = value.data(using: .utf8) else {
         result(FlutterError(code: "invalid", message: "会话数据无效", details: nil)); return

@@ -57,6 +57,7 @@ class FieldApi {
   String _token;
   int maxBytes;
   String advisorName;
+  String userId = '';
 
   FieldApi(
     this.server,
@@ -69,6 +70,35 @@ class FieldApi {
   String get token => _token;
 
   Uri endpoint(String path) => server.resolve('/mobile/api/$path');
+
+  Future<dynamic> get(String path, [Map<String, String>? query]) =>
+      send(http.Request('GET', endpoint(path).replace(queryParameters: query)));
+
+  Future<List<Map<String, dynamic>>> rows(
+    String path, [
+    Map<String, String>? query,
+  ]) async => (await get(path, query) as List)
+      .map((v) => Map<String, dynamic>.from(v as Map))
+      .toList();
+
+  Future<Map<String, dynamic>> profile() async {
+    final result = Map<String, dynamic>.from(await get('v2/me') as Map);
+    userId = result['id'].toString();
+    return result;
+  }
+
+  Future<List<int>> file(String path) async {
+    final request = http.Request('GET', endpoint(path))
+      ..followRedirects = false
+      ..headers['Authorization'] = 'Bearer $_token';
+    final response = await client
+        .send(request)
+        .timeout(const Duration(minutes: 3));
+    if (response.statusCode != 200) {
+      throw Failure('文件读取失败，请核对登录状态后重试', response.statusCode);
+    }
+    return response.stream.toBytes().timeout(const Duration(minutes: 3));
+  }
 
   Future<dynamic> send(http.BaseRequest request) async {
     request.followRedirects = false;
@@ -132,14 +162,15 @@ class FieldApi {
     String id,
     String mode,
   ) async {
-    final request = http.MultipartRequest('POST', endpoint('sessions'))
-      ..fields.addAll({
-        'customer_id': customer,
-        'client_session_id': id,
-        'consent': 'true',
-        'mode': mode,
-      })
-      ..files.add(await http.MultipartFile.fromPath('audio', file.path));
+    final request =
+        http.MultipartRequest('POST', endpoint('v2/sessions/upload'))
+          ..fields.addAll({
+            'customer_id': customer,
+            'client_session_id': id,
+            'consent': 'true',
+            'mode': mode,
+          })
+          ..files.add(await http.MultipartFile.fromPath('audio', file.path));
     final receipt = await send(request);
     if (receipt['customer_id'] != customer || receipt['id'] == null) {
       throw const Failure('回执异常，请核对客户档案后重试');

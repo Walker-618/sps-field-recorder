@@ -99,7 +99,7 @@ void main() {
         if (r.url.path.endsWith('/customers')) {
           return http.Response('[{"id":"cid","alias":"demo"}]', 200);
         }
-        expect(r.url.path, '/mobile/api/sessions');
+        expect(r.url.path, '/mobile/api/v2/sessions/upload');
         for (final v in ['cid', 'true', 'import', 'retry-id', 'sample.wav']) {
           expect(utf8.decode(r.bodyBytes), contains(v));
         }

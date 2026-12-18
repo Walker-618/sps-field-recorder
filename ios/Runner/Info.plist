@@ -7,7 +7,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>智策现场</string>
+	<string>Orbis</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>

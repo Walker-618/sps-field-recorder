@@ -13,11 +13,29 @@ import 'package:uuid/uuid.dart';
 import 'api.dart';
 import 'followup_page.dart';
 import 'local_state.dart';
+import 'audio_player.dart';
+import 'report_editor.dart';
 
-const navy = Color(0xff183342),
-    gold = Color(0xff957744),
-    cream = Color(0xfff7f8fa),
-    muted = Color(0xff687780);
+import 'package:flutter/services.dart';
+
+part 'orbis_views.dart';
+
+const navy = Color(0xff24384e),
+    gold = Color(0xff4a68bb),
+    cream = Color(0xfff2f5fb),
+    muted = Color(0xff71819a);
+const customerFields = <String, String>{
+  'phone': '联系电话',
+  'wechat': '微信',
+  'source': '客户来源',
+  'family': '家庭与关系',
+  'goal': '主要目标',
+  'concern': '核心顾虑',
+  'budget': '预算与费用口径',
+  'decision': '共同决策人',
+  'occupation': '职业与背景',
+  'notes': '补充资料',
+};
 void main() => runApp(const FieldApp());
 
 class FieldApp extends StatelessWidget {
@@ -27,7 +45,7 @@ class FieldApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) => MaterialApp(
     debugShowCheckedModeBanner: false,
-    title: '智策现场',
+    title: 'Orbis',
     theme: ThemeData(
       useMaterial3: true,
       colorScheme: ColorScheme.fromSeed(
@@ -96,6 +114,25 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
   Map<String, dynamic> workspace = {'drafts': <String, dynamic>{}};
   List<Map<String, dynamic>> todayTasks = [], followups = [], tasks = [];
   List<dynamic> sessions = [], reports = [];
+  List<Map<String, dynamic>> customerRows = [],
+      meetingRows = [],
+      documents = [];
+  Map<String, dynamic> currentCustomer = {}, myInfo = {}, myStats = {};
+  final customerSearch = TextEditingController(),
+      meetingSearch = TextEditingController();
+  final audioController = MeetingAudioController();
+  String clientMode = 'all',
+      clientStage = '',
+      clientNeed = '',
+      meetingPeriod = 'all',
+      sessionOrigin = 'reports',
+      taskOrigin = 'home';
+  DateTimeRange? meetingRange;
+  bool tasksDone = false, meetingFromCustomer = false;
+  int sessionTab = 0;
+  bool customerMore = false, meetingMore = false;
+  Timer? sessionPoll;
+  void change(VoidCallback fn) => setState(fn);
   Map<String, dynamic>? sessionData, taskDetail;
   String? selected, sessionId;
   String page = 'home',
@@ -138,6 +175,9 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     ticker?.cancel();
+    sessionPoll?.cancel();
+    customerSearch.dispose();
+    meetingSearch.dispose();
     recordStates?.cancel();
     recorder?.dispose();
     client.close();
@@ -282,11 +322,15 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
 
   Future<void> refresh() async {
     people = await api!.customers();
+    myInfo = await api!.profile();
     final result = await api!.today();
     today = result['date'] as String;
-    todayTasks = (result['items'] as List)
-        .map((e) => Map<String, dynamic>.from(e as Map))
-        .toList();
+    todayTasks = await api!.rows('v2/tasks', {
+      'status': tasksDone ? 'done' : 'open',
+      if (!tasksDone) 'day': today,
+    });
+    await orbisLoadCustomers();
+    await orbisLoadMeetings();
   }
 
   Future<void> run(Future<void> Function() fn) async {
@@ -469,7 +513,10 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
       navigate('record');
       return;
     }
-    final customer = await chooseCustomer(action);
+    meetingFromCustomer = page == 'client' && selected != null;
+    final customer = meetingFromCustomer
+        ? selected
+        : await chooseCustomer(action);
     if (customer == null || !mounted) return;
     if (action == 'meeting') {
       selected = customer;
@@ -513,23 +560,29 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
     }
   }
 
+  List customerDocuments = [];
+
   Future<void> loadCustomer() async {
     if (selected == null) return;
     final id = selected!;
+    currentCustomer = Map<String, dynamic>.from(
+      await api!.get('v2/customers/$id') as Map,
+    );
+    people[id] = currentCustomer['alias'].toString();
     final result = await api!.timeline(id);
-    final notes = await api!.followups(id);
-    final planned = await api!.tasks(id);
+    followups = await api!.followups(id);
+    tasks = [
+      ...await api!.rows('v2/tasks', {'cid': id, 'status': 'open'}),
+      ...await api!.rows('v2/tasks', {'cid': id, 'status': 'done'}),
+    ];
     sessions = result['sessions'] as List;
     reports = result['proposals'] as List;
-    followups = notes;
-    tasks = planned;
-    sessionData = null;
-    sessionId = null;
+    customerDocuments = (result['documents'] as List?) ?? [];
   }
 
   Future<void> openCustomer(String id) async {
     selected = id;
-    filter = '全部';
+    filter = '概览';
     await loadCustomer();
     page = 'client';
   }
@@ -628,12 +681,16 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
   Future<void> startRecording() async {
     if (selected == null || !consent) throw const Failure('先选择客户并确认录音与存档同意。');
     if (clip != null) throw const Failure('请先处理上一段未上传录音。');
+    await MeetingAudioPlayer.stop();
     final mic = recorder ??= AudioRecorder();
     if (!await mic.hasPermission()) throw const Failure('请在系统设置中允许麦克风，或从文件导入。');
     clipCustomer = selected;
     clipId = const Uuid().v4();
     clipMode = 'onsite';
-    clip = File('${(await draftDir()).path}/$clipCustomer.$clipId.onsite.m4a');
+    final opus = await mic.isEncoderSupported(AudioEncoder.opus);
+    clip = File(
+      '${(await draftDir()).path}/$clipCustomer.$clipId.onsite.${opus ? 'caf' : 'm4a'}',
+    );
     await saveWorkspace();
     recordStates ??= mic.onStateChanged().listen((state) {
       if (!mounted || !recording || stopping) return;
@@ -651,28 +708,35 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
         ticker?.cancel();
         setState(() {
           recording = false;
+          MeetingAudioPlayer.microphoneActive = false;
           paused = false;
           message = '录音已结束或中断，请核对已保存文件。';
         });
         unawaited(saveWorkspace());
       }
     });
-    await mic.start(
-      const RecordConfig(
-        encoder: AudioEncoder.aacLc,
-        bitRate: 64000,
-        sampleRate: 44100,
-        numChannels: 1,
-        audioInterruption: AudioInterruptionMode.pause,
-        iosConfig: IosRecordConfig(
-          categoryOptions: [
-            IosAudioCategoryOption.defaultToSpeaker,
-            IosAudioCategoryOption.allowBluetooth,
-          ],
+    MeetingAudioPlayer.microphoneActive = true;
+    try {
+      await mic.start(
+        RecordConfig(
+          encoder: opus ? AudioEncoder.opus : AudioEncoder.aacLc,
+          bitRate: opus ? 16000 : 24000,
+          sampleRate: opus ? 48000 : 24000,
+          numChannels: 1,
+          audioInterruption: AudioInterruptionMode.pause,
+          iosConfig: IosRecordConfig(
+            categoryOptions: [
+              IosAudioCategoryOption.defaultToSpeaker,
+              IosAudioCategoryOption.allowBluetooth,
+            ],
+          ),
         ),
-      ),
-      path: clip!.path,
-    );
+        path: clip!.path,
+      );
+    } catch (_) {
+      MeetingAudioPlayer.microphoneActive = false;
+      rethrow;
+    }
     recording = true;
     paused = false;
     seconds = 0;
@@ -704,6 +768,7 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
           paused = isPaused;
           if (!live) {
             recording = false;
+            MeetingAudioPlayer.microphoneActive = false;
             watch.stop();
             ticker?.cancel();
             message = '录音已中断，请核对保存文件。';
@@ -746,6 +811,7 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
     } finally {
       stopping = false;
       recording = false;
+      MeetingAudioPlayer.microphoneActive = false;
       paused = false;
       ticker?.cancel();
       watch.stop();
@@ -814,15 +880,36 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
   }
 
   Future<void> openSession(String id) async {
+    if (page != 'session') {
+      sessionOrigin = page == 'client' ? 'client' : 'reports';
+      sessionTab = 0;
+    }
     sessionId = id;
     sessionData = await api!.session(id);
-    checked = false;
-    proposalKey = '';
-    final slots = sessionData!['slots_jsonb'] as Map? ?? {};
-    salutation.text = people[selected] ?? '';
-    summary.text = slots['__client_summary'] as String? ?? '';
-    actions.text = slots['__client_actions'] as String? ?? '';
+    selected = sessionData!['customer_id'].toString();
+    currentCustomer = Map<String, dynamic>.from(
+      await api!.get('v2/customers/$selected') as Map,
+    );
+    people[selected!] = currentCustomer['alias'].toString();
+    await orbisLoadDocuments();
     page = 'session';
+    sessionPoll?.cancel();
+    if (sessionData!['status'] != 'ready') {
+      sessionPoll = Timer.periodic(const Duration(seconds: 5), (_) {
+        if (!mounted || page != 'session' || busy || sessionId != id) return;
+        unawaited(
+          run(() async {
+            sessionData = await api!.session(id);
+            if (sessionData!['status'] == 'ready' ||
+                sessionData!['status'] == 'analysis_failed' ||
+                sessionData!['status'] == 'awaiting_services') {
+              sessionPoll?.cancel();
+            }
+            await orbisLoadDocuments();
+          }),
+        );
+      });
+    }
   }
 
   Future<void> generate() async {
@@ -879,12 +966,12 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
 
   String status(dynamic s) =>
       {
-        'ready': '已分析',
+        'ready': '已整理',
         'analysis_failed': '分析失败，可重试',
         'awaiting_services': '待配置 AI 服务',
         'processing': '整理中',
       }[s] ??
-      '已归档';
+      '待整理';
   Widget heading(String text, {String? subtitle}) => Padding(
     padding: const EdgeInsets.only(top: 12, bottom: 22),
     child: Column(
@@ -1164,10 +1251,11 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
 
   Widget prep() => list([
     heading('开始会谈', subtitle: people[selected]),
-    TextButton(
-      onPressed: busy ? null : () => begin('meeting'),
-      child: const Text('更换客户'),
-    ),
+    if (!meetingFromCustomer)
+      TextButton(
+        onPressed: busy ? null : () => begin('meeting'),
+        child: const Text('更换客户'),
+      ),
     const SizedBox(height: 20),
     const Text(
       '准备好后，开始记录。',
@@ -1195,7 +1283,10 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
     ),
   ]);
   Widget recorderPage() => list([
-    heading(people[clipCustomer] ?? '会谈录音'),
+    heading(
+      people[clipCustomer] ?? '会谈录音',
+      subtitle: recording ? '会谈进行中' : '会谈详情 · 待上传',
+    ),
     Text(
       recording ? (paused ? '已暂停或中断' : '会谈录音中') : '已结束 · 待上传',
       style: const TextStyle(color: gold),
@@ -1224,6 +1315,13 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
       TextButton(
         onPressed: () => navigate('home'),
         child: const Text('收起录音页，继续使用'),
+      ),
+      TextButton(
+        onPressed: () => controlRecording(orbisCancelRecording),
+        child: const Text(
+          '取消本次会谈记录',
+          style: TextStyle(color: Color(0xff9b5050)),
+        ),
       ),
     ] else if (clip != null) ...[
       Text(
@@ -1436,7 +1534,7 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
       'App 1.2.0 (4) · 直接连接云端',
       () => showAboutDialog(
         context: context,
-        applicationName: '智策现场',
+        applicationName: 'Orbis',
         applicationVersion: '1.2.0 (4)',
         children: [Text('服务：${api!.server}\n录音已获同意后开始；强退无法保证连续录制。')],
       ),
@@ -1528,42 +1626,91 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
     final connected = api != null;
     final content = connected
         ? switch (page) {
-            'home' => home(),
-            'customers' => customerList(),
-            'client' => customerPage(),
-            'task' => taskPage(),
+            'home' => orbisHome(),
+            'customers' => orbisCustomers(),
+            'client' => orbisCustomer(),
+            'task' => orbisTask(),
             'prep' => prep(),
             'record' => recorderPage(),
-            'session' => sessionPage(),
-            'reports' => reportsPage(),
-            'me' => mine(),
-            _ => home(),
+            'session' => orbisSession(),
+            'reports' => orbisMeetings(),
+            'legacy-reports' => reportsPage(),
+            'me' => orbisMine(),
+            _ => orbisHome(),
           }
         : login();
-    final tab = page == 'me'
-        ? 3
+    final tab = page == 'customers'
+        ? 0
         : page == 'reports'
         ? 2
-        : ['customers', 'client', 'prep', 'session'].contains(page)
-        ? 1
-        : 0;
+        : 1;
     return PopScope(
-      canPop:
-          !connected || ['home', 'customers', 'reports', 'me'].contains(page),
+      canPop: !connected || ['home', 'customers', 'reports'].contains(page),
       onPopInvokedWithResult: (didPop, result) {
-        if (!didPop) navigate('home');
+        if (!didPop) orbisBack();
       },
       child: Scaffold(
         appBar: connected
             ? AppBar(
-                title: const Text('智策现场'),
-                leading: ['home', 'customers', 'reports', 'me'].contains(page)
+                title: page == 'home'
+                    ? Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Image.asset(
+                            'assets/orbis.png',
+                            width: 30,
+                            height: 30,
+                          ),
+                          const SizedBox(width: 10),
+                          const Text(
+                            'Orbis',
+                            style: TextStyle(
+                              fontSize: 20,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      )
+                    : Text(
+                        {
+                              'customers': '客户',
+                              'reports': '会谈',
+                              'client': '客户详情',
+                              'session': '会谈详情',
+                              'record': recording ? '会谈进行中' : '会谈详情',
+                              'prep': '准备开始',
+                              'task': '待办详情',
+                              'me': '员工账号',
+                              'legacy-reports': '历史文档',
+                            }[page] ??
+                            '',
+                      ),
+                leading: ['home', 'customers', 'reports'].contains(page)
                     ? null
                     : IconButton(
                         icon: const Icon(Icons.chevron_left),
-                        onPressed: () => navigate('home'),
+                        onPressed: orbisBack,
                       ),
                 actions: [
+                  if (page == 'home')
+                    IconButton(
+                      tooltip: '员工账号',
+                      icon: const Icon(Icons.person_outline),
+                      onPressed: busy ? null : () => run(orbisOpenMe),
+                    ),
+                  if (page == 'client')
+                    IconButton(
+                      tooltip: customerPinned ? '取消置顶' : '置顶客户',
+                      icon: Icon(
+                        customerPinned
+                            ? Icons.push_pin
+                            : Icons.push_pin_outlined,
+                      ),
+                      onPressed: busy
+                          ? null
+                          : () =>
+                                run(() => orbisPin(selected!, !customerPinned)),
+                    ),
                   IconButton(
                     tooltip: '刷新',
                     icon: const Icon(Icons.refresh, size: 20),
@@ -1641,37 +1788,25 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
             ],
           ),
         ),
-        bottomNavigationBar: connected
+        bottomNavigationBar:
+            connected && ['customers', 'home', 'reports'].contains(page)
             ? NavigationBar(
                 selectedIndex: tab,
                 onDestinationSelected: busy
                     ? null
-                    : (i) {
-                        if (i == 2 && selected != null) {
-                          run(() async {
-                            await loadCustomer();
-                            page = 'reports';
-                          });
-                        } else {
-                          navigate(['home', 'customers', 'reports', 'me'][i]);
-                        }
-                      },
+                    : (i) => navigate(['customers', 'home', 'reports'][i]),
                 destinations: const [
-                  NavigationDestination(
-                    icon: Icon(Icons.home_outlined),
-                    label: '今日',
-                  ),
                   NavigationDestination(
                     icon: Icon(Icons.people_outline),
                     label: '客户',
                   ),
                   NavigationDestination(
-                    icon: Icon(Icons.description_outlined),
-                    label: '方案',
+                    icon: Icon(Icons.dashboard_outlined),
+                    label: '工作台',
                   ),
                   NavigationDestination(
-                    icon: Icon(Icons.person_outline),
-                    label: '我的',
+                    icon: Icon(Icons.forum_outlined),
+                    label: '会谈',
                   ),
                 ],
               )
