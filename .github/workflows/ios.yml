@@ -1,0 +1,38 @@
+name: Unsigned iOS
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  ios:
+    runs-on: macos-26
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Flutter SDK
+        run: |
+          git clone --depth 1 --branch 3.50.3 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = 493b58a7f990b9f69491a0116208c713946ece77
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/flutter/bin/flutter" config --no-analytics
+          xcodebuild -version
+      - name: Verify
+        run: |
+          flutter pub get --enforce-lockfile
+          flutter analyze --no-pub
+          flutter test --no-pub
+      - name: Build unsigned device app
+        run: |
+          flutter build ios --release --no-codesign --no-pub
+          mkdir Payload
+          ditto build/ios/iphoneos/Runner.app Payload/Runner.app
+          test -x Payload/Runner.app/Runner
+          /usr/libexec/PlistBuddy -c "Print NSMicrophoneUsageDescription" Payload/Runner.app/Info.plist
+          ditto -c -k --keepParent Payload FieldRecorder-unsigned.ipa
+          shasum -a 256 FieldRecorder-unsigned.ipa
+      - uses: actions/upload-artifact@v7
+        with:
+          name: FieldRecorder-unsigned
+          path: FieldRecorder-unsigned.ipa
+          retention-days: 7
