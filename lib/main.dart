@@ -150,7 +150,7 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && api != null) {
-      unawaited(reconcileRecorder());
+      unawaited(controlRecording(reconcileRecorder));
     }
   }
 
@@ -458,6 +458,12 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
     if (customer == null || !mounted) return;
     if (action == 'meeting') {
       selected = customer;
+      sessions = [];
+      reports = [];
+      followups = [];
+      tasks = [];
+      sessionData = null;
+      sessionId = null;
       consent = false;
       navigate('prep');
     } else {
@@ -514,8 +520,24 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
   }
 
   Future<void> addTask() async {
-    final content = TextEditingController();
-    DateTime? due;
+    final customer = selected!;
+    final plans =
+        workspace.putIfAbsent('plans', () => <String, dynamic>{}) as Map;
+    final saved = Map<String, dynamic>.from(plans[customer] as Map? ?? {});
+    plans[customer] = saved;
+    final content = TextEditingController(
+      text: saved['content'] as String? ?? '',
+    );
+    DateTime? due = DateTime.tryParse(saved['due_date'] as String? ?? '');
+    void remember() {
+      final day = due?.toIso8601String().substring(0, 10);
+      if (saved['content'] != content.text || saved['due_date'] != day) {
+        saved.remove('request_id');
+      }
+      saved.addAll({'content': content.text, 'due_date': day});
+    }
+
+    content.addListener(remember);
     final result = await showDialog<bool>(
       context: context,
       builder: (c) => StatefulBuilder(
@@ -542,7 +564,10 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
                     firstDate: DateTime(2020),
                     lastDate: DateTime(2100),
                   );
-                  if (date != null) update(() => due = date);
+                  if (date != null) {
+                    update(() => due = date);
+                    remember();
+                  }
                 },
               ),
             ],
@@ -564,15 +589,20 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
         ),
       ),
     );
+    remember();
+    await saveWorkspace();
     if (result == true) {
-      final key = const Uuid().v4();
+      saved['request_id'] ??= const Uuid().v4();
       await run(() async {
+        await saveWorkspace();
         await api!.saveTask(
-          selected!,
+          customer,
           content.text.trim(),
           due!.toIso8601String().substring(0, 10),
-          key,
+          saved['request_id'] as String,
         );
+        plans.remove(customer);
+        await saveWorkspace();
         await loadCustomer();
         await refresh();
       });
@@ -638,11 +668,11 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
     ticker = Timer.periodic(const Duration(seconds: 1), (_) async {
       if (!mounted || !recording) return;
       setState(() => seconds = watch.elapsed.inSeconds);
-      if (seconds % 10 == 0) unawaited(saveWorkspace());
-      if (!busy &&
+      if (seconds % 10 == 0) unawaited(controlRecording(saveWorkspace));
+      if (!stopping &&
           await clip!.exists() &&
           await clip!.length() >= api!.maxBytes * .90) {
-        await run(() async {
+        await controlRecording(() async {
           await stopRecording();
           message = '录音接近上传上限，已结束并保留，请上传后继续下一段。';
         });
@@ -669,6 +699,18 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
     }
   }
 
+  // 录音结束/暂停不等待网络请求完成，保证任何页面都能及时控制麦克风。
+  Future<void> controlRecording(Future<void> Function() fn) async {
+    try {
+      await fn();
+    } catch (_) {
+      message = '录音控制或本机保存未完成，请核对录音状态与存储空间。';
+      failed = true;
+    } finally {
+      if (mounted) setState(() {});
+    }
+  }
+
   Future<void> pauseRecording() async {
     if (paused) {
       await recorder!.resume();
@@ -682,7 +724,7 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
   }
 
   Future<void> stopRecording() async {
-    if (!recording) return;
+    if (!recording || stopping) return;
     stopping = true;
     try {
       await recorder!.stop();
@@ -1155,20 +1197,14 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
         button(
           paused ? '继续' : '暂停',
           paused ? Icons.play_arrow : Icons.pause,
-          busy ? null : () => run(pauseRecording),
+          () => controlRecording(pauseRecording),
           secondary: true,
         ),
-        button(
-          '结束录音',
-          Icons.stop,
-          busy
-              ? null
-              : () async {
-                  if (await confirm('结束本次录音？', '结束后核对并上传，才能进入云端客户档案。')) {
-                    await run(stopRecording);
-                  }
-                },
-        ),
+        button('结束录音', Icons.stop, () async {
+          if (await confirm('结束本次录音？', '结束后核对并上传，才能进入云端客户档案。')) {
+            await controlRecording(stopRecording);
+          }
+        }),
       ),
       TextButton(
         onPressed: () => navigate('home'),
@@ -1593,8 +1629,18 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
         bottomNavigationBar: connected
             ? NavigationBar(
                 selectedIndex: tab,
-                onDestinationSelected: (i) =>
-                    navigate(['home', 'customers', 'reports', 'me'][i]),
+                onDestinationSelected: busy
+                    ? null
+                    : (i) {
+                        if (i == 2 && selected != null) {
+                          run(() async {
+                            await loadCustomer();
+                            page = 'reports';
+                          });
+                        } else {
+                          navigate(['home', 'customers', 'reports', 'me'][i]);
+                        }
+                      },
                 destinations: const [
                   NavigationDestination(
                     icon: Icon(Icons.home_outlined),

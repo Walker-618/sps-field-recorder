@@ -65,9 +65,17 @@ class _FollowupPageState extends State<FollowupPage>
     saver?.cancel();
     saver = Timer(
       const Duration(milliseconds: 250),
-      () => unawaited(widget.saveDraft()),
+      () => unawaited(saveSafely()),
     );
     setState(() {});
+  }
+
+  Future<void> saveSafely() async {
+    try {
+      await widget.saveDraft();
+    } catch (_) {
+      if (mounted) setState(() => error = '本机草稿保存未完成，请检查存储空间。');
+    }
   }
 
   @override
@@ -216,6 +224,9 @@ class _FollowupPageState extends State<FollowupPage>
   Widget build(BuildContext context) => PopScope(
     canPop: !recording && !busy,
     onPopInvokedWithResult: (didPop, result) {
+      if (didPop) {
+        unawaited(saveSafely());
+      }
       if (!didPop && mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(const SnackBar(content: Text('请先结束口述并等待当前操作完成。')));
