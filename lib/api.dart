@@ -4,17 +4,42 @@ import 'dart:io';
 
 import 'package:http/http.dart' as http;
 
+/// 构建时可通过 --dart-define=DEFAULT_SERVER_URL=https://... 注入企业默认服务地址。
+/// 公开源码仓库中保持为空，不硬编码任何私有地址。
+const String kDefaultServerUrl = String.fromEnvironment('DEFAULT_SERVER_URL');
+
+bool _isLocalHost(String host) {
+  final h = host.toLowerCase();
+  if (h == 'localhost' || h == '127.0.0.1' || h.endsWith('.local')) {
+    return true;
+  }
+  final parsed = InternetAddress.tryParse(h);
+  if (parsed == null) return false;
+  if (parsed.isLoopback) return true;
+  final raw = parsed.rawAddress;
+  if (raw.length == 4) {
+    return raw[0] == 10 ||
+        (raw[0] == 172 && raw[1] >= 16 && raw[1] <= 31) ||
+        (raw[0] == 192 && raw[1] == 168);
+  }
+  return false;
+}
+
 Uri serverOrigin(String input) {
   final text = input.trim();
   final url = Uri.tryParse(text.contains('://') ? text : 'https://$text');
+  final okScheme =
+      url != null &&
+      (url.scheme == 'https' ||
+          (url.scheme == 'http' && _isLocalHost(url.host)));
   if (url == null ||
-      url.scheme != 'https' ||
+      !okScheme ||
       url.host.isEmpty ||
       url.userInfo.isNotEmpty ||
       url.hasQuery ||
       url.hasFragment ||
-      !['', '/', '/mobile/'].contains(url.path)) {
-    throw const FormatException('请填写工作台提供的 HTTPS 服务器地址');
+      !['', '/'].contains(url.path)) {
+    throw const FormatException('请填写正确的企业服务器地址（公网需使用 HTTPS）');
   }
   return url.resolve('/');
 }
@@ -25,13 +50,23 @@ class Failure implements Exception {
   const Failure(this.message, [this.status = 0]);
 }
 
-/// 手机只能使用一次性配对码。不要持久化令牌或跟随跨站重定向。
+/// 原生 App 业务接口客户端。令牌支持安全持久化恢复，不跟随跨站重定向。
 class FieldApi {
   final Uri server;
   final http.Client client;
-  String _token = '';
-  int maxBytes = 0;
-  FieldApi(this.server, this.client);
+  String _token;
+  int maxBytes;
+  String advisorName;
+
+  FieldApi(
+    this.server,
+    this.client, {
+    String initialToken = '',
+    this.maxBytes = 24 * 1024 * 1024,
+    this.advisorName = '',
+  }) : _token = initialToken;
+
+  String get token => _token;
 
   Uri endpoint(String path) => server.resolve('/mobile/api/$path');
 
@@ -40,17 +75,17 @@ class FieldApi {
     if (_token.isNotEmpty) request.headers['Authorization'] = 'Bearer $_token';
     final response = await client
         .send(request)
-        .timeout(const Duration(minutes: 3));
+        .timeout(const Duration(minutes: 7));
     final raw = await response.stream.bytesToString().timeout(
       const Duration(seconds: 30),
     );
-    if (response.statusCode == 413) throw const Failure('文件过大，请缩短录音或分段导入');
-    if (response.statusCode == 429) throw const Failure('尝试过多，请稍后再试');
+    if (response.statusCode == 413) throw const Failure('文件过大，请缩短录音或分段导入', 413);
+    if (response.statusCode == 429) throw const Failure('尝试过多，请稍后再试', 429);
     if (response.statusCode >= 300) {
       String message = '服务暂不可用，请稍后重试';
       try {
         message = jsonDecode(raw)['detail'] as String;
-      } on FormatException {
+      } catch (_) {
         /* 代理可能返回纯文本 */
       }
       throw Failure(message, response.statusCode);
@@ -58,18 +93,26 @@ class FieldApi {
     return jsonDecode(raw);
   }
 
-  Future<dynamic> post(String path, Map<String, String> data) {
+  Future<dynamic> post(String path, Map<String, dynamic> data, [String? key]) {
     return send(
       http.Request('POST', endpoint(path))
         ..headers['Content-Type'] = 'application/json; charset=utf-8'
+        ..headers.addAll(key == null ? {} : {'Idempotency-Key': key})
         ..body = jsonEncode(data),
     );
   }
 
-  Future<void> pair(String code) async {
-    final data = await post('pair', {'code': code});
+  Future<void> login(String login, String password) async {
+    final data = await post('login', {'login': login, 'password': password});
     _token = data['token'] as String;
-    maxBytes = data['max_bytes'] as int;
+    maxBytes = (data['max_bytes'] as int?) ?? maxBytes;
+    advisorName = (data['advisor'] as String?) ?? login;
+  }
+
+  Future<void> verifySession() async {
+    final data = await send(http.Request('GET', endpoint('me')));
+    maxBytes = (data['max_bytes'] as int?) ?? maxBytes;
+    advisorName = (data['advisor'] as String?) ?? advisorName;
   }
 
   Future<Map<String, String>> customers() async {
@@ -83,7 +126,7 @@ class FieldApi {
     return data['id'] as String;
   }
 
-  Future<void> archive(
+  Future<Map<String, dynamic>> archive(
     File file,
     String customer,
     String id,
@@ -99,7 +142,70 @@ class FieldApi {
       ..files.add(await http.MultipartFile.fromPath('audio', file.path));
     final receipt = await send(request);
     if (receipt['customer_id'] != customer || receipt['id'] == null) {
-      throw const Failure('回执异常，请核对工作台后重试');
+      throw const Failure('回执异常，请核对客户档案后重试');
     }
+    return Map<String, dynamic>.from(receipt);
+  }
+
+  Future<Map<String, dynamic>> timeline(String customer) async =>
+      Map<String, dynamic>.from(
+        await send(
+          http.Request('GET', endpoint('customers/$customer/timeline')),
+        ),
+      );
+
+  Future<Map<String, dynamic>> session(String id) async =>
+      Map<String, dynamic>.from(
+        await send(http.Request('GET', endpoint('sessions/$id'))),
+      );
+
+  Future<void> analyze(String id) async {
+    await post('sessions/$id/analyze', {});
+  }
+
+  Future<Map<String, dynamic>> generate(
+    String customer,
+    String session,
+    String salutation,
+    String summary,
+    String actions,
+    String key,
+  ) async => Map<String, dynamic>.from(
+    await post('customers/$customer/proposals', {
+      'session_id': session,
+      'salutation': salutation,
+      'client_summary': summary,
+      'client_actions': actions,
+      'confirmed': true,
+    }, key),
+  );
+
+  Future<void> logout() async {
+    try {
+      await post('logout', {});
+    } finally {
+      _token = '';
+    }
+  }
+
+  Future<List<int>> pdf(String id, bool internal) async {
+    final r =
+        http.Request(
+            'GET',
+            endpoint('proposals/$id/${internal ? "advisor-pdf" : "pdf"}'),
+          )
+          ..followRedirects = false
+          ..headers['Authorization'] = 'Bearer $_token';
+    final response = await client.send(r).timeout(const Duration(minutes: 3));
+    if (response.statusCode != 200) {
+      throw Failure('报告下载失败，请重试或重新登录', response.statusCode);
+    }
+    final data = await response.stream.toBytes().timeout(
+      const Duration(minutes: 2),
+    );
+    if (data.length < 5 || utf8.decode(data.take(5).toList()) != '%PDF-') {
+      throw const Failure('报告格式异常');
+    }
+    return data;
   }
 }

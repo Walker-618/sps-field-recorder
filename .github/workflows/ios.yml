@@ -23,8 +23,14 @@ jobs:
           flutter analyze --no-pub
           flutter test --no-pub
       - name: Build unsigned device app
+        env:
+          DEFAULT_SERVER_URL: ${{ secrets.DEFAULT_SERVER_URL }}
         run: |
-          flutter build ios --release --no-codesign --no-pub
+          if [ -n "$DEFAULT_SERVER_URL" ]; then
+            flutter build ios --release --no-codesign --no-pub --dart-define="DEFAULT_SERVER_URL=$DEFAULT_SERVER_URL"
+          else
+            flutter build ios --release --no-codesign --no-pub
+          fi
           mkdir Payload
           ditto build/ios/iphoneos/Runner.app Payload/Runner.app
           test -x Payload/Runner.app/Runner
