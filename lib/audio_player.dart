@@ -35,7 +35,7 @@ class MeetingAudioController {
 class MeetingAudioPlayer extends StatefulWidget {
   final FieldApi api;
   final String sessionId, mime;
-  final bool recording;
+  final bool recording, compact;
   final double durationSeconds;
   final File? localFile;
   final MeetingAudioController? controller;
@@ -45,6 +45,7 @@ class MeetingAudioPlayer extends StatefulWidget {
     required this.sessionId,
     this.mime = 'audio/mp4',
     this.recording = false,
+    this.compact = false,
     this.durationSeconds = 0,
     this.localFile,
     this.controller,
@@ -185,7 +186,117 @@ class _MeetingAudioPlayerState extends State<MeetingAudioPlayer> {
   }
 
   @override
-  Widget build(BuildContext context) => Container(
+  Widget build(BuildContext context) {
+    if (widget.compact) {
+      return Container(
+        padding: const EdgeInsets.fromLTRB(12, 10, 14, 10),
+        margin: const EdgeInsets.only(top: 12, bottom: 14),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: const Color(0xffe4eaf2)),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                SizedBox(
+                  width: 36,
+                  height: 36,
+                  child: IconButton.filled(
+                    padding: EdgeInsets.zero,
+                    onPressed:
+                        loading || widget.recording || needsServerPlayback
+                        ? null
+                        : () => action('play'),
+                    icon: loading
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : Icon(
+                            playing
+                                ? CupertinoIcons.pause_fill
+                                : CupertinoIcons.play_arrow_solid,
+                            size: 17,
+                          ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          const Text(
+                            '会谈原音',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: Color(0xff24344b),
+                            ),
+                          ),
+                          const Spacer(),
+                          Text(
+                            needsServerPlayback
+                                ? '上传后可回听'
+                                : '${time(position)} / ${time(duration)}',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              color: Color(0xff63738a),
+                              fontFeatures: [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 2),
+                      SizedBox(
+                        height: 20,
+                        child: SliderTheme(
+                          data: SliderTheme.of(context).copyWith(
+                            trackHeight: 3,
+                            overlayShape: const RoundSliderOverlayShape(
+                              overlayRadius: 10,
+                            ),
+                            thumbShape: const RoundSliderThumbShape(
+                              enabledThumbRadius: 5.5,
+                            ),
+                          ),
+                          child: Slider(
+                            value: position.clamp(
+                              0,
+                              duration > 0 ? duration : 1,
+                            ),
+                            max: duration > 0 ? duration : 1,
+                            onChanged:
+                                loaded && !widget.recording && duration > 0
+                                ? (v) => setState(() => position = v)
+                                : null,
+                            onChangeEnd:
+                                loaded && !widget.recording && duration > 0
+                                ? (v) => action('seek', v)
+                                : null,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            if (message.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: TimedNotice(message, error: true),
+              ),
+          ],
+        ),
+      );
+    }
+    return Container(
     padding: const EdgeInsets.all(18),
     constraints: const BoxConstraints(minHeight: 223),
     margin: const EdgeInsets.only(top: 12, bottom: 18),
@@ -309,4 +420,5 @@ class _MeetingAudioPlayerState extends State<MeetingAudioPlayer> {
       ],
     ),
   );
+  }
 }

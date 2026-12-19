@@ -87,7 +87,7 @@ class _ReportEditorState extends State<ReportEditor> {
           {
             'audience': widget.audience,
             'regenerate': widget.regenerate,
-            'style': 'private',
+            'style': 'harbour',
           },
         ) as Map,
       );
@@ -231,23 +231,32 @@ class _ReportEditorState extends State<ReportEditor> {
                         ),
                         child: Row(
                           children: [
-                            // 三套正式品牌主题配色预览卡：邦拓暖白橘红 / 宸曜象牙柔金 / 私人银行深蓝细线
+                            // 四套正式品牌主题配色预览卡：维港典藏 / 邦拓国际 / 宸曜资本 / 私人银行
                             Container(
                               width: 74,
                               height: 105,
                               padding: const EdgeInsets.all(8),
                               decoration: BoxDecoration(
-                                color: style['id'] == 'cycapital' ||
-                                        style['id'] == 'warm'
+                                color: style['id'] == 'harbour'
+                                    ? const Color(0xfffdfcf9)
+                                    : style['id'] == 'cycapital' ||
+                                          style['id'] == 'warm'
                                     ? const Color(0xfffcfbf7)
                                     : style['id'] == 'bontop' ||
                                           style['id'] == 'action'
                                     ? const Color(0xfffaf9f6)
                                     : const Color(0xfffbfcfc),
-                                borderRadius: BorderRadius.circular(7),
+                                borderRadius: BorderRadius.circular(
+                                  style['id'] == 'cycapital' ||
+                                          style['id'] == 'warm'
+                                      ? 10
+                                      : 6,
+                                ),
                                 border: Border.all(
-                                  color: style['id'] == 'bontop' ||
-                                          style['id'] == 'action'
+                                  color: style['id'] == 'harbour'
+                                      ? const Color(0xffc29b53)
+                                      : style['id'] == 'bontop' ||
+                                            style['id'] == 'action'
                                       ? const Color(0xffe6cfc6)
                                       : style['id'] == 'cycapital' ||
                                             style['id'] == 'warm'
@@ -255,61 +264,129 @@ class _ReportEditorState extends State<ReportEditor> {
                                       : const Color(0xffc9d6da),
                                 ),
                               ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Container(
-                                    height: 36,
-                                    width: double.infinity,
-                                    padding: const EdgeInsets.all(6),
-                                    decoration: BoxDecoration(
-                                      color: style['id'] == 'bontop' ||
-                                              style['id'] == 'action'
-                                          ? const Color(0xff242420)
-                                          : style['id'] == 'cycapital' ||
-                                                style['id'] == 'warm'
-                                          ? const Color(0xfff3eee1)
-                                          : const Color(0xff173e52),
-                                      borderRadius: BorderRadius.circular(3),
+                              child: style['id'] == 'harbour'
+                                  ? Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.center,
+                                      children: [
+                                        Container(
+                                          height: 1.2,
+                                          color: const Color(0xffc29b53),
+                                        ),
+                                        const SizedBox(height: 8),
+                                        Container(
+                                          height: 6,
+                                          width: 38,
+                                          color: const Color(0xff1c2430),
+                                        ),
+                                        const SizedBox(height: 4),
+                                        Container(
+                                          height: 3,
+                                          width: 24,
+                                          color: const Color(0xff966d2a),
+                                        ),
+                                        const SizedBox(height: 9),
+                                        Container(
+                                          height: 32,
+                                          width: double.infinity,
+                                          padding: const EdgeInsets.all(5),
+                                          color: const Color(0xff1c2430),
+                                          alignment: Alignment.bottomLeft,
+                                          child: Container(
+                                            width: 28,
+                                            height: 2.5,
+                                            color: const Color(0xffe2c892),
+                                          ),
+                                        ),
+                                        const SizedBox(height: 7),
+                                        Row(
+                                          children: [
+                                            Expanded(
+                                              child: Container(
+                                                height: 14,
+                                                decoration: const BoxDecoration(
+                                                  color: Color(0xfff3efe6),
+                                                  border: Border(
+                                                    top: BorderSide(
+                                                      color: Color(0xffc29b53),
+                                                      width: 1.5,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                            const SizedBox(width: 4),
+                                            Expanded(
+                                              child: Container(
+                                                height: 14,
+                                                color: const Color(0xff1c2430),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ],
+                                    )
+                                  : Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Container(
+                                          height: 36,
+                                          width: double.infinity,
+                                          padding: const EdgeInsets.all(6),
+                                          decoration: BoxDecoration(
+                                            color: style['id'] == 'bontop' ||
+                                                    style['id'] == 'action'
+                                                ? const Color(0xff242420)
+                                                : style['id'] == 'cycapital' ||
+                                                      style['id'] == 'warm'
+                                                ? const Color(0xfff3eee1)
+                                                : const Color(0xff173e52),
+                                            borderRadius: BorderRadius.circular(
+                                              style['id'] == 'cycapital' ||
+                                                      style['id'] == 'warm'
+                                                  ? 7
+                                                  : 3,
+                                            ),
+                                          ),
+                                          alignment: Alignment.bottomLeft,
+                                          child: Container(
+                                            width: 24,
+                                            height: 3,
+                                            color: style['id'] == 'bontop' ||
+                                                    style['id'] == 'action'
+                                                ? const Color(0xffcf4c32)
+                                                : style['id'] == 'cycapital' ||
+                                                      style['id'] == 'warm'
+                                                ? const Color(0xffad873e)
+                                                : const Color(0xffd9c293),
+                                          ),
+                                        ),
+                                        const SizedBox(height: 8),
+                                        Container(
+                                          height: 5,
+                                          width: 44,
+                                          color: style['id'] == 'bontop' ||
+                                                  style['id'] == 'action'
+                                              ? const Color(0xffcf4c32)
+                                              : style['id'] == 'cycapital' ||
+                                                    style['id'] == 'warm'
+                                              ? const Color(0xffad873e)
+                                              : const Color(0xff173e52),
+                                        ),
+                                        const SizedBox(height: 7),
+                                        Container(
+                                          height: 4,
+                                          color: const Color(0xffd9dfe6),
+                                        ),
+                                        const SizedBox(height: 5),
+                                        Container(
+                                          height: 4,
+                                          width: 38,
+                                          color: const Color(0xffd9dfe6),
+                                        ),
+                                      ],
                                     ),
-                                    alignment: Alignment.bottomLeft,
-                                    child: Container(
-                                      width: 24,
-                                      height: 3,
-                                      color: style['id'] == 'bontop' ||
-                                              style['id'] == 'action'
-                                          ? const Color(0xffcf4c32)
-                                          : style['id'] == 'cycapital' ||
-                                                style['id'] == 'warm'
-                                          ? const Color(0xffad873e)
-                                          : const Color(0xffd9c293),
-                                    ),
-                                  ),
-                                  const SizedBox(height: 8),
-                                  Container(
-                                    height: 5,
-                                    width: 44,
-                                    color: style['id'] == 'bontop' ||
-                                            style['id'] == 'action'
-                                        ? const Color(0xffcf4c32)
-                                        : style['id'] == 'cycapital' ||
-                                              style['id'] == 'warm'
-                                        ? const Color(0xffad873e)
-                                        : const Color(0xff173e52),
-                                  ),
-                                  const SizedBox(height: 7),
-                                  Container(
-                                    height: 4,
-                                    color: const Color(0xffd9dfe6),
-                                  ),
-                                  const SizedBox(height: 5),
-                                  Container(
-                                    height: 4,
-                                    width: 38,
-                                    color: const Color(0xffd9dfe6),
-                                  ),
-                                ],
-                              ),
                             ),
                             const SizedBox(width: 18),
                             Expanded(

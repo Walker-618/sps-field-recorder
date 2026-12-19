@@ -7,19 +7,6 @@ extension _OrbisViews on _FieldShellState {
   String bytesLabel(num bytes) => bytes < 1048576
       ? '${(bytes / 1024).toStringAsFixed(0)} KB'
       : '${(bytes / 1048576).toStringAsFixed(1)} MB';
-  Widget surface(List<Widget> children, {EdgeInsetsGeometry? margin}) =>
-      Container(
-        margin: margin ?? const EdgeInsets.only(top: 14),
-        padding: const EdgeInsets.all(20),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(22),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: children,
-        ),
-      );
   Future<void> orbisLoadCustomers({bool more = false}) async {
     final found = await api!.rows('v2/customers', {
       'q': customerSearch.text.trim(),
@@ -428,6 +415,8 @@ extension _OrbisViews on _FieldShellState {
 
   String _styleLabel(dynamic raw) {
     switch (raw?.toString()) {
+      case 'harbour':
+        return '维港典藏';
       case 'bontop':
       case 'action':
         return '邦拓国际';
@@ -439,279 +428,699 @@ extension _OrbisViews on _FieldShellState {
     }
   }
 
-  List<Widget> orbisDocumentCards() => [
-    if (sessionData!['status'] != 'ready')
-      empty('文档内容尚未整理完成', '原音转写和 AI 总结完成后，会自动生成首版建议书与顾问复盘。'),
-    if (sessionData!['status'] == 'ready')
-      for (final audience in ['client', 'advisor'])
-        (() {
-          final latest = documents
+  ({
+    Color bg,
+    Color bgBottom,
+    Color spine,
+    Color accent,
+    Color titleColor,
+    Color subColor,
+  })
+  _bookPalette(String audience, dynamic styleRaw, bool ready) {
+    if (!ready) {
+      return (
+        bg: const Color(0xfff4f2ed),
+        bgBottom: const Color(0xffebe7df),
+        spine: const Color(0xffd7d0c3),
+        accent: const Color(0xff9a8f7c),
+        titleColor: const Color(0xff525d6b),
+        subColor: const Color(0xff7d8794),
+      );
+    }
+    if (audience == 'advisor') {
+      return (
+        bg: const Color(0xff253244),
+        bgBottom: const Color(0xff192331),
+        spine: const Color(0xff151e2b),
+        accent: const Color(0xffd4b57e),
+        titleColor: Colors.white,
+        subColor: const Color(0xffbcc6d4),
+      );
+    }
+    switch (styleRaw?.toString()) {
+      case 'bontop':
+      case 'action':
+        return (
+          bg: const Color(0xff262622),
+          bgBottom: const Color(0xff1b1b18),
+          spine: const Color(0xffcf4c32),
+          accent: const Color(0xffffa88b),
+          titleColor: Colors.white,
+          subColor: const Color(0xffd5cfc8),
+        );
+      case 'cycapital':
+      case 'warm':
+        return (
+          bg: const Color(0xfffcf9f1),
+          bgBottom: const Color(0xfff1ead9),
+          spine: const Color(0xffc9a65d),
+          accent: const Color(0xff9b7530),
+          titleColor: const Color(0xff242a33),
+          subColor: const Color(0xff726d61),
+        );
+      case 'private':
+        return (
+          bg: const Color(0xff173e52),
+          bgBottom: const Color(0xff102c3b),
+          spine: const Color(0xff0d2330),
+          accent: const Color(0xffd9c293),
+          titleColor: Colors.white,
+          subColor: const Color(0xffbdd0d8),
+        );
+      default:
+        // 维港典藏（08 版私行黑金象牙质感）
+        return (
+          bg: const Color(0xff1c2430),
+          bgBottom: const Color(0xff111722),
+          spine: const Color(0xffc29b53),
+          accent: const Color(0xffe2c892),
+          titleColor: Colors.white,
+          subColor: const Color(0xffccd2db),
+        );
+    }
+  }
+
+  /// 会谈详情顶部主角：客户建议书 & 销售顾问复盘 立体精装双书架
+  Widget orbisBookShelf() {
+    final st = sessionData?['status']?.toString() ?? 'archived';
+    final isReady = st == 'ready';
+    final isProcessing = [
+      'transcribing',
+      'organizing',
+      'analyzing',
+      'processing',
+      'archived',
+    ].contains(st);
+
+    Widget buildBook(String audience) {
+      final isClient = audience == 'client';
+      final versions = documents
+          .where((p) => p['audience'] == audience)
+          .toList();
+      final latest = versions.firstOrNull;
+      final hasDoc = latest != null;
+      final styleRaw = latest?['style'] ?? 'harbour';
+      final pal = _bookPalette(audience, styleRaw, isReady && hasDoc);
+      final hasShare =
+          isClient &&
+          latest?['published'] == true &&
+          latest?['revoked'] != true &&
+          (latest?['share_url']?.toString().isNotEmpty ?? false);
+      final badgeText = hasDoc
+          ? 'V${latest['version']} 已就绪'
+          : isProcessing
+          ? '生成中'
+          : st == 'insufficient'
+          ? '待补充'
+          : '待生成';
+
+      return Expanded(
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            key: ValueKey('book-$audience'),
+            borderRadius: BorderRadius.circular(14),
+            onTap: busy
+                ? null
+                : () {
+                    if (!isReady) {
+                      change(
+                        () => message = st == 'insufficient'
+                            ? '本次有效信息不足，暂未生成文档，请先补充沟通。'
+                            : '会谈正在自动整理中，完成后将自动呈上精装文档。',
+                      );
+                      return;
+                    }
+                    orbisOpenBookSheet(audience);
+                  },
+            child: Container(
+              height: 176,
+              decoration: BoxDecoration(
+                borderRadius: const BorderRadius.only(
+                  topLeft: Radius.circular(6),
+                  bottomLeft: Radius.circular(6),
+                  topRight: Radius.circular(14),
+                  bottomRight: Radius.circular(14),
+                ),
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [pal.bg, pal.bgBottom],
+                ),
+                border: Border.all(
+                  color: hasDoc && isReady
+                      ? pal.accent.withValues(alpha: .38)
+                      : const Color(0xffd7d0c3),
+                  width: 1,
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: const Color(0xff1b2638).withValues(
+                      alpha: hasDoc && isReady ? .18 : .06,
+                    ),
+                    blurRadius: 14,
+                    offset: const Offset(0, 7),
+                  ),
+                ],
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // 立体书脊压槽
+                  Container(
+                    width: 10,
+                    decoration: BoxDecoration(
+                      color: pal.spine,
+                      borderRadius: const BorderRadius.only(
+                        topLeft: Radius.circular(5),
+                        bottomLeft: Radius.circular(5),
+                      ),
+                    ),
+                  ),
+                  Container(
+                    width: 1.5,
+                    color: Colors.white.withValues(alpha: .16),
+                  ),
+                  // 精装封面主区
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 12, 11, 11),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  isClient ? 'CLIENT EDITION' : 'INTERNAL',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 9,
+                                    letterSpacing: 1.1,
+                                    fontWeight: FontWeight.w600,
+                                    color: pal.accent,
+                                  ),
+                                ),
+                              ),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: pal.accent.withValues(alpha: .18),
+                                  borderRadius: BorderRadius.circular(5),
+                                ),
+                                child: Text(
+                                  badgeText,
+                                  style: TextStyle(
+                                    fontSize: 9.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: pal.accent,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          Container(
+                            width: 24,
+                            height: 1.5,
+                            color: pal.accent.withValues(alpha: .85),
+                          ),
+                          const SizedBox(height: 10),
+                          Text(
+                            isClient ? '客户建议书' : '销售顾问复盘',
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                              height: 1.25,
+                              color: pal.titleColor,
+                            ),
+                          ),
+                          const SizedBox(height: 5),
+                          Text(
+                            hasDoc
+                                ? '${_styleLabel(styleRaw)} · $customerName'
+                                : isProcessing
+                                ? 'AI 正在精装排版…'
+                                : '点击生成精装版',
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11,
+                              height: 1.35,
+                              color: pal.subColor,
+                            ),
+                          ),
+                          const Spacer(),
+                          Row(
+                            children: [
+                              if (hasShare) ...[
+                                Container(
+                                  width: 6,
+                                  height: 6,
+                                  decoration: const BoxDecoration(
+                                    color: Color(0xff4cd3a5),
+                                    shape: BoxShape.circle,
+                                  ),
+                                ),
+                                const SizedBox(width: 5),
+                              ],
+                              Expanded(
+                                child: Text(
+                                  hasDoc
+                                      ? (hasShare
+                                            ? '已开启链接 · 点击翻阅'
+                                            : isClient
+                                            ? '点击翻阅 · 分享'
+                                            : '点击内部翻阅')
+                                      : isReady
+                                      ? '点击立即生成'
+                                      : '等待整理就绪',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    color: pal.accent,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ),
+                              Icon(
+                                CupertinoIcons.book_fill,
+                                size: 13,
+                                color: pal.accent.withValues(alpha: .88),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            const Icon(CupertinoIcons.collections, size: 15, color: gold),
+            const SizedBox(width: 6),
+            pText('本次会谈专属成果', size: 14, weight: FontWeight.w700),
+            const Spacer(),
+            pText(
+              isReady ? '轻触书封即刻翻阅' : status(st),
+              size: 11,
+              color: muted,
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            buildBook('client'),
+            const SizedBox(width: 12),
+            buildBook('advisor'),
+          ],
+        ),
+      ],
+    );
+  }
+
+  /// 点击精装书封弹出的翻阅、分享、换风格与历史版本抽屉
+  Future<void> orbisOpenBookSheet(String audience) async {
+    final isClient = audience == 'client';
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      backgroundColor: Colors.white,
+      builder: (ctx) => StatefulBuilder(
+        builder: (c, setSheetState) {
+          final versions = documents
               .where((p) => p['audience'] == audience)
-              .firstOrNull;
-          final isClient = audience == 'client';
+              .toList();
+          final latest = versions.firstOrNull;
           final shareUrl = latest?['share_url']?.toString() ?? '';
           final hasShare =
               isClient &&
               latest?['published'] == true &&
               latest?['revoked'] != true &&
               shareUrl.isNotEmpty;
-          return surface([
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    isClient ? '客户建议书' : '销售顾问复盘',
-                    style: const TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-                if (latest != null)
-                  pBadge('V${latest['version']} · ${_styleLabel(latest['style'])}'),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Text(
-              isClient
-                  ? '整理完成自动生成，支持 App 内直接预览、发送给客户或按需微调风格与内容'
-                  : '仅顾问内部专阅，不对外公开，可随时查看或按需微调',
-              style: const TextStyle(color: muted, fontSize: 12, height: 1.5),
-            ),
-            const SizedBox(height: 16),
-            if (latest != null) ...[
-              // 第一层：查看（App 内直接查看 H5 和 PDF）
-              Row(
+          return SafeArea(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(22, 2, 22, 26),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Expanded(
-                    child: SizedBox(
-                      height: 46,
-                      child: FilledButton.icon(
-                        onPressed: busy
-                            ? null
-                            : () => run(
-                                () => previewSavedReport(
-                                  api!,
-                                  latest,
-                                  pdf: false,
-                                ),
-                              ),
-                        icon: const Icon(CupertinoIcons.globe, size: 17),
-                        label: const Text('查看 H5'),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          isClient ? '客户建议书' : '销售顾问复盘',
+                          style: const TextStyle(
+                            fontSize: 21,
+                            fontWeight: FontWeight.w700,
+                            color: navy,
+                          ),
+                        ),
                       ),
+                      if (latest != null)
+                        pBadge(
+                          'V${latest['version']} · ${_styleLabel(latest['style'])}',
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    isClient
+                        ? '支持 App 内直接预览 H5 / 精装 PDF、一键发给客户，或按需换风格微调。'
+                        : '仅顾问内部专阅，绝不向客户公开，可随时查看或编辑出新版。',
+                    style: const TextStyle(
+                      color: muted,
+                      fontSize: 12,
+                      height: 1.5,
                     ),
                   ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: SizedBox(
-                      height: 46,
-                      child: OutlinedButton.icon(
-                        onPressed: busy
-                            ? null
-                            : () => run(() => previewSavedReport(api!, latest)),
-                        icon: const Icon(CupertinoIcons.doc_text, size: 17),
-                        label: const Text('查看 PDF'),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              // 第二层：发给客户（仅客户建议书）
-              if (isClient) ...[
-                const SizedBox(height: 14),
-                if (hasShare) ...[
-                  Container(
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: cream,
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: rule),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                  const SizedBox(height: 18),
+                  if (latest != null) ...[
+                    Row(
                       children: [
-                        Row(
-                          children: [
-                            const Icon(
-                              CupertinoIcons.link,
-                              size: 15,
-                              color: gold,
+                        Expanded(
+                          child: SizedBox(
+                            height: 48,
+                            child: FilledButton.icon(
+                              onPressed: busy
+                                  ? null
+                                  : () async {
+                                      Navigator.pop(ctx);
+                                      await run(
+                                        () => previewSavedReport(
+                                          api!,
+                                          latest,
+                                          pdf: false,
+                                        ),
+                                      );
+                                    },
+                              icon: const Icon(CupertinoIcons.globe, size: 17),
+                              label: const Text('查看 H5'),
                             ),
-                            const SizedBox(width: 6),
-                            const Expanded(
-                              child: Text(
-                                '客户专属访问链接（7天有效）',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                  color: navy,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: SizedBox(
+                            height: 48,
+                            child: OutlinedButton.icon(
+                              onPressed: busy
+                                  ? null
+                                  : () async {
+                                      Navigator.pop(ctx);
+                                      await run(
+                                        () => previewSavedReport(api!, latest),
+                                      );
+                                    },
+                              icon: const Icon(
+                                CupertinoIcons.doc_text,
+                                size: 17,
+                              ),
+                              label: const Text('查看 PDF'),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (isClient) ...[
+                      const SizedBox(height: 14),
+                      if (hasShare) ...[
+                        Container(
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: cream,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: rule),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Row(
+                                children: [
+                                  const Icon(
+                                    CupertinoIcons.link,
+                                    size: 15,
+                                    color: gold,
+                                  ),
+                                  const SizedBox(width: 6),
+                                  const Expanded(
+                                    child: Text(
+                                      '客户专属链接（7天有效）',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                        color: navy,
+                                      ),
+                                    ),
+                                  ),
+                                  TextButton(
+                                    onPressed: busy
+                                        ? null
+                                        : () async {
+                                            if (await confirm(
+                                              '撤销此版本链接？',
+                                              '客户将不能继续通过此链接查看；已下载文件无法远程撤回。',
+                                            )) {
+                                              await run(() async {
+                                                await api!.post(
+                                                  'v2/reports/${latest['id']}/revoke',
+                                                  {},
+                                                );
+                                                await orbisLoadDocuments();
+                                              });
+                                              if (ctx.mounted) {
+                                                setSheetState(() {});
+                                              }
+                                            }
+                                          },
+                                    style: TextButton.styleFrom(
+                                      padding: EdgeInsets.zero,
+                                      minimumSize: const Size(0, 26),
+                                    ),
+                                    child: const Text(
+                                      '撤销',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        color: Color(0xffb5472a),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 6),
+                              InkWell(
+                                onTap: () => openInAppShareUrl(shareUrl),
+                                child: Text(
+                                  shareUrl,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    color: gold,
+                                    decoration: TextDecoration.underline,
+                                  ),
                                 ),
                               ),
-                            ),
-                            TextButton(
+                              const SizedBox(height: 10),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: OutlinedButton.icon(
+                                      onPressed: () =>
+                                          openInAppShareUrl(shareUrl),
+                                      icon: const Icon(
+                                        CupertinoIcons.eye,
+                                        size: 15,
+                                      ),
+                                      label: const Text(
+                                        '打开看客户页',
+                                        style: TextStyle(fontSize: 12),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: FilledButton.tonalIcon(
+                                      onPressed: () async {
+                                        await copyReportLink(latest);
+                                        if (mounted) {
+                                          change(
+                                            () =>
+                                                message = '客户链接已复制，可直接发给客户。',
+                                          );
+                                        }
+                                        if (ctx.mounted) Navigator.pop(ctx);
+                                      },
+                                      icon: const Icon(
+                                        CupertinoIcons.doc_on_doc,
+                                        size: 15,
+                                      ),
+                                      label: const Text(
+                                        '复制给客户',
+                                        style: TextStyle(fontSize: 12),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ] else
+                        SizedBox(
+                          height: 44,
+                          child: OutlinedButton.icon(
+                            onPressed: busy
+                                ? null
+                                : () async {
+                                    if (await confirm(
+                                      '生成客户访问链接？',
+                                      '确认内容无误后生成 7 天受控分享链接并复制，顾问复盘不会公开。',
+                                    )) {
+                                      await run(() async {
+                                        final shared = await api!.post(
+                                          'v2/reports/${latest['id']}/share',
+                                          {'confirmed': true, 'days': 7},
+                                        );
+                                        await Clipboard.setData(
+                                          ClipboardData(
+                                            text: shared['url'].toString(),
+                                          ),
+                                        );
+                                        await orbisLoadDocuments();
+                                        message = '客户链接已生成并复制，可发给客户。';
+                                      });
+                                      if (ctx.mounted) setSheetState(() {});
+                                    }
+                                  },
+                            icon: const Icon(CupertinoIcons.share, size: 16),
+                            label: const Text('生成客户分享链接并复制'),
+                          ),
+                        ),
+                    ],
+                    const Divider(height: 26),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextButton.icon(
+                            onPressed: busy
+                                ? null
+                                : () async {
+                                    Navigator.pop(ctx);
+                                    await orbisEditReport(audience);
+                                  },
+                            icon: const Icon(Icons.edit_outlined, size: 16),
+                            label: const Text('换风格 / 编辑内容'),
+                          ),
+                        ),
+                        if (isClient)
+                          Expanded(
+                            child: TextButton.icon(
                               onPressed: busy
                                   ? null
                                   : () async {
                                       if (await confirm(
-                                        '撤销此版本链接？',
-                                        '客户将不能继续通过此链接查看；已下载文件无法远程撤回。',
+                                        '重新整理建议书？',
+                                        '基于原音文本重新生成新版草稿，不覆盖已有旧版。',
                                       )) {
-                                        await run(() async {
-                                          await api!.post(
-                                            'v2/reports/${latest['id']}/revoke',
-                                            {},
-                                          );
-                                          await orbisLoadDocuments();
-                                        });
+                                        if (ctx.mounted) Navigator.pop(ctx);
+                                        await orbisEditReport(
+                                          audience,
+                                          regenerate: true,
+                                        );
                                       }
                                     },
-                              style: TextButton.styleFrom(
-                                padding: EdgeInsets.zero,
-                                minimumSize: const Size(0, 28),
+                              icon: const Icon(
+                                CupertinoIcons.arrow_2_circlepath,
+                                size: 15,
                               ),
-                              child: const Text(
-                                '撤销',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  color: Color(0xffb5472a),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 6),
-                        InkWell(
-                          onTap: () => openInAppShareUrl(shareUrl),
-                          child: Text(
-                            shareUrl,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 12,
-                              color: gold,
-                              decoration: TextDecoration.underline,
+                              label: const Text('AI 重新生成'),
                             ),
                           ),
-                        ),
-                        const SizedBox(height: 10),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: OutlinedButton.icon(
-                                onPressed: () => openInAppShareUrl(shareUrl),
-                                icon: const Icon(CupertinoIcons.eye, size: 15),
-                                label: const Text(
-                                  '打开看客户页',
-                                  style: TextStyle(fontSize: 12),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: FilledButton.tonalIcon(
-                                onPressed: () async {
-                                  await copyReportLink(latest);
-                                  if (mounted) {
-                                    change(() => message = '客户链接已复制，可直接发给客户。');
-                                  }
-                                },
-                                icon: const Icon(
-                                  CupertinoIcons.doc_on_doc,
-                                  size: 15,
-                                ),
-                                label: const Text(
-                                  '复制给客户',
-                                  style: TextStyle(fontSize: 12),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
                       ],
                     ),
-                  ),
-                ] else
-                  SizedBox(
-                    width: double.infinity,
-                    child: OutlinedButton.icon(
-                      onPressed: busy
-                          ? null
-                          : () async {
-                              if (await confirm(
-                                '生成客户访问链接？',
-                                '确认内容无误后生成 7 天受控分享链接并复制，顾问复盘不会公开。',
-                              )) {
-                                await run(() async {
-                                  final shared = await api!.post(
-                                    'v2/reports/${latest['id']}/share',
-                                    {'confirmed': true, 'days': 7},
-                                  );
-                                  await Clipboard.setData(
-                                    ClipboardData(
-                                      text: shared['url'].toString(),
-                                    ),
-                                  );
-                                  await orbisLoadDocuments();
-                                  message = '客户链接已生成并复制，可点击打开预览或发给客户。';
-                                });
-                              }
-                            },
-                      icon: const Icon(CupertinoIcons.share, size: 16),
-                      label: const Text('生成客户分享链接并复制'),
+                    if (versions.length > 1) ...[
+                      const SizedBox(height: 8),
+                      pText('历史版本', size: 12, color: muted),
+                      const SizedBox(height: 6),
+                      for (final v in versions.skip(1).take(4))
+                        ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(
+                            'V${v['version']} · ${_styleLabel(v['style'])}',
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          subtitle: Text(
+                            stamp(v['created_at']),
+                            style: const TextStyle(fontSize: 11, color: muted),
+                          ),
+                          trailing: TextButton(
+                            onPressed: busy
+                                ? null
+                                : () async {
+                                    Navigator.pop(ctx);
+                                    await run(
+                                      () => previewSavedReport(
+                                        api!,
+                                        v,
+                                        pdf: false,
+                                      ),
+                                    );
+                                  },
+                            child: const Text('查看'),
+                          ),
+                        ),
+                    ],
+                  ] else ...[
+                    const Text(
+                      '当前会谈尚未保存正式版本，点击下方立即生成首版精装文档。',
+                      style: TextStyle(color: muted, fontSize: 13, height: 1.6),
                     ),
-                  ),
-              ],
-              const Divider(height: 26),
-              // 第三层：不满意再修改或重新整理
-              Row(
-                children: [
-                  Expanded(
-                    child: TextButton.icon(
-                      onPressed: busy ? null : () => orbisEditReport(audience),
-                      icon: const Icon(Icons.edit_outlined, size: 16),
-                      label: const Text('修改内容 / 换风格'),
-                    ),
-                  ),
-                  if (isClient)
-                    Expanded(
-                      child: TextButton.icon(
+                    const SizedBox(height: 14),
+                    SizedBox(
+                      height: 46,
+                      child: FilledButton.icon(
                         onPressed: busy
                             ? null
                             : () async {
-                                if (await confirm(
-                                  '重新整理建议书？',
-                                  '基于本次原音文本重新生成新版草稿并可编辑保存，不覆盖已有旧版。',
-                                )) {
-                                  await orbisEditReport(
-                                    audience,
-                                    regenerate: true,
-                                  );
-                                }
+                                Navigator.pop(ctx);
+                                await orbisEditReport(audience);
                               },
-                        icon: const Icon(
-                          CupertinoIcons.arrow_2_circlepath,
-                          size: 15,
-                        ),
-                        label: const Text('重新整理'),
+                        icon: const Icon(Icons.auto_awesome_outlined, size: 17),
+                        label: const Text('立即生成首版精装文档'),
                       ),
                     ),
+                  ],
                 ],
               ),
-            ] else ...[
-              const Text(
-                '当前会谈尚未保存正式版本（旧会谈或正在补建），可点击下方核对并生成首版文档。',
-                style: TextStyle(color: muted, fontSize: 12, height: 1.7),
-              ),
-              const SizedBox(height: 12),
-              button(
-                '核对并生成首版文档',
-                Icons.auto_awesome_outlined,
-                busy ? null : () => orbisEditReport(audience),
-              ),
-            ],
-          ]);
-        })(),
-  ];
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   Future<void> orbisEditReport(
     String audience, {
     bool regenerate = false,

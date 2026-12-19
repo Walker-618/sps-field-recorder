@@ -286,9 +286,11 @@ void main() {
     await tester.tap(find.text('原音文本'));
     await tester.pumpAndSettle();
     await shot('transcript');
-    await tester.tap(find.text('AI文档'));
+    await tester.tap(find.byKey(const ValueKey('book-client')));
     await tester.pumpAndSettle();
     await shot('documents');
+    Navigator.of(tester.element(find.byType(FieldShell))).pop();
+    await tester.pumpAndSettle();
 
     await tester.tap(find.byTooltip('返回'));
     await tester.pumpAndSettle();

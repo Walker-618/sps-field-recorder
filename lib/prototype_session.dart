@@ -25,19 +25,43 @@ extension _PrototypeSession on _FieldShellState {
     });
   }
 
-  String pTurnTime(Map turn) => turn['start_ms'] is num
+  /// 清洗说话人标签：彻底去掉历史数据里的“（AI判定，待核对）”等工程后缀
+  String pCleanSpeaker(Map turn) {
+    final raw = (turn['speaker']?.toString() ?? '').trim();
+    final cleaned = raw
+        .replaceAll(RegExp(r'[（(][^）)]*(?:AI判定|待核对|AI辅助)[^）)]*[）)]'), '')
+        .trim();
+    if (cleaned.isNotEmpty && cleaned != '未确认说话人') return cleaned;
+    switch (turn['role']?.toString()) {
+      case 'client':
+        return '客户';
+      case 'advisor':
+        return '顾问';
+      case 'other':
+        return '参与者';
+      default:
+        return '说话人';
+    }
+  }
+
+  /// 仅在有真实时间戳时返回格式化的时间，否则返回 null（不显示“时间未提供”）
+  String? pTurnTimeOrNull(Map turn) => turn['start_ms'] is num
       ? time(((turn['start_ms'] as num) / 1000).floor())
-      : '时间未提供';
+      : null;
+
   Future<void> pCopyTranscript() async {
     final s = sessionData!;
     final content =
         (((s['slots_jsonb'] as Map?)?['__dialogue'] as List?) ??
                 s['transcript_jsonb'] as List? ??
                 [])
-            .map(
-              (t) =>
-                  '[${pTurnTime(t as Map)}] ${t['speaker']?.toString().isNotEmpty == true ? t['speaker'] : '未区分说话人'}：\n${t['text']}',
-            )
+            .map((t) {
+              final turn = t as Map;
+              final spk = pCleanSpeaker(turn);
+              final ts = pTurnTimeOrNull(turn);
+              final prefix = ts != null ? '[$spk] $ts' : '[$spk]';
+              return '$prefix\n${turn['text']}';
+            })
             .join('\n\n');
     await Clipboard.setData(
       ClipboardData(
@@ -47,53 +71,67 @@ extension _PrototypeSession on _FieldShellState {
     if (mounted) change(() => message = '原音文本已复制。');
   }
 
+  Widget _pSpeakerBracket(String speaker) {
+    final isAdvisor = speaker.contains('顾问');
+    final isClient = speaker.contains('客户');
+    final accent = isAdvisor
+        ? const Color(0xff2c5d8a)
+        : isClient
+        ? const Color(0xff966d2a)
+        : const Color(0xff64748b);
+    final bg = isAdvisor
+        ? const Color(0xffeef4fa)
+        : isClient
+        ? const Color(0xfffaf5ea)
+        : const Color(0xfff3f5f8);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(2),
+        border: Border.all(color: accent.withValues(alpha: .55), width: 1),
+      ),
+      child: Text(
+        '[ $speaker ]',
+        style: TextStyle(
+          fontSize: 11.5,
+          fontWeight: FontWeight.w700,
+          color: accent,
+          letterSpacing: 0.4,
+        ),
+      ),
+    );
+  }
+
   Widget prototypeSession() {
     final s = sessionData!, slots = s['slots_jsonb'] as Map? ?? {};
     final blocks = slots['__report_blocks'] as Map? ?? {},
         client = blocks['client'] as Map? ?? {},
         advisor = blocks['advisor'] as Map? ?? {};
-    final goals = (slots['核心目标']?.toString() ?? '')
-        .split(RegExp(r'\s*[·、；;]\s*'))
-        .where((v) => v.isNotEmpty)
-        .take(5)
-        .toList();
     final turns =
         slots['__dialogue'] as List? ?? s['transcript_jsonb'] as List? ?? [];
     final analysis = slots['__analysis'] as Map? ?? {};
+    final activeTab = sessionTab > 1 ? 0 : sessionTab;
+
     return list([
-      const SizedBox(height: 10),
-      pTitle(customerName),
-      const SizedBox(height: 8),
+      const SizedBox(height: 6),
+      // 紧凑头部：客户名 + 状态徽章 + 时间时长
+      Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Expanded(child: pTitle(customerName)),
+          const SizedBox(width: 8),
+          pStateBadge(s['status']),
+        ],
+      ),
+      const SizedBox(height: 5),
       pText(
         '${stamp(s['created_at'])}${s['duration_seconds'] == null ? '' : ' · ${time((s['duration_seconds'] as num).toInt())}'}',
         size: 12,
         color: muted,
       ),
-      const SizedBox(height: 22),
-      Row(
-        children: [
-          pText('主要议题', size: 19, weight: FontWeight.w700),
-          const Spacer(),
-          pStateBadge(s['status']),
-        ],
-      ),
-      const SizedBox(height: 12),
-      if (goals.isEmpty) pText('主要议题待整理', size: 12, color: muted),
-      Wrap(
-        spacing: 6,
-        runSpacing: 6,
-        children: [
-          for (final goal in goals)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
-              decoration: BoxDecoration(
-                color: raised,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: pText(goal, size: 12),
-            ),
-        ],
-      ),
+
+      // 纤薄单行原音胶囊条（不再宽大占空间）
       MeetingAudioPlayer(
         key: ValueKey(sessionId),
         api: api!,
@@ -101,31 +139,33 @@ extension _PrototypeSession on _FieldShellState {
         mime: s['mime_type']?.toString() ?? 'audio/mp4',
         durationSeconds: (s['duration_seconds'] as num?)?.toDouble() ?? 0,
         recording: recording,
+        compact: true,
         controller: audioController,
       ),
       if ((slots['__manual_marks'] as List? ?? []).isNotEmpty)
-        Wrap(
-          spacing: 8,
-          children: [
-            for (final at in slots['__manual_marks'] as List)
-              if (at is num)
-                TextButton(
-                  onPressed: recording
-                      ? null
-                      : () => audioController.seek(at.toDouble()),
-                  child: Text(
-                    '重点 ${time(at.toInt())}',
-                    style: const TextStyle(fontSize: 11),
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final at in slots['__manual_marks'] as List)
+                if (at is num)
+                  ActionChip(
+                    visualDensity: VisualDensity.compact,
+                    label: Text(
+                      '重点 ${time(at.toInt())}',
+                      style: const TextStyle(fontSize: 11),
+                    ),
+                    onPressed: recording
+                        ? null
+                        : () => audioController.seek(at.toDouble()),
                   ),
-                ),
-          ],
+            ],
+          ),
         ),
-      pTabs(
-        ['AI总结', 'AI文档', '原音文本'],
-        sessionTab,
-        (i) => change(() => sessionTab = i),
-        strip: true,
-      ),
+
+      // 处理中 / 失败 / 信息不足提醒
       if ([
         'transcribing',
         'organizing',
@@ -133,17 +173,16 @@ extension _PrototypeSession on _FieldShellState {
         'processing',
         'archived',
       ].contains(s['status'])) ...[
-        const SizedBox(height: 14),
         pBox([
-          pText(status(s['status']), size: 17, weight: FontWeight.w600),
-          const SizedBox(height: 10),
+          pText(status(s['status']), size: 15, weight: FontWeight.w600),
+          const SizedBox(height: 8),
           const LinearProgressIndicator(minHeight: 3),
-          const SizedBox(height: 10),
-          pText('语音转写 → 对话整理 → AI分析 → 文档准备', size: 12, color: muted),
+          const SizedBox(height: 8),
+          pText('语音转写 → 对话整理 → AI 分析 → 自动生成双书', size: 11.5, color: muted),
         ]),
+        const SizedBox(height: 14),
       ],
       if (s['status'] == 'analysis_failed' && analysis.isNotEmpty) ...[
-        const SizedBox(height: 14),
         TimedNotice(s['summary']?.toString() ?? '处理失败，原音保留。', error: true),
         TextButton(
           onPressed: busy
@@ -156,74 +195,118 @@ extension _PrototypeSession on _FieldShellState {
         ),
       ],
       if (s['status'] == 'insufficient') ...[
-        const SizedBox(height: 16),
         pBox([
-          pText('本次有效信息不足', size: 19, weight: FontWeight.w600),
-          const SizedBox(height: 8),
+          pText('本次有效信息不足', size: 17, weight: FontWeight.w600),
+          const SizedBox(height: 6),
           pText(
-            analysis['reason']?.toString() ?? '暂不能形成可靠的完整分析。原音和文本已保留。',
+            analysis['reason']?.toString() ?? '暂不能形成可靠的完整分析，原音和文本已保留。',
             size: 13,
           ),
-          const SizedBox(height: 10),
-          pText('可保留本次记录并补充一次会谈，或核对后删除重录。', size: 12, color: muted),
+          const SizedBox(height: 8),
           TextButton(
             onPressed: busy ? null : pDeleteSession,
             child: const Text('删除本次并重新记录'),
           ),
         ]),
+        const SizedBox(height: 14),
       ],
-      if (sessionTab == 0)
+
+      // 黄金首屏主角：客户建议书 & 销售顾问复盘 精装双书架
+      orbisBookShelf(),
+      const SizedBox(height: 18),
+
+      // 精简双标签：AI总结 / 原音文本
+      pTabs(
+        ['AI总结', '原音文本'],
+        activeTab,
+        (i) => change(() => sessionTab = i),
+        strip: true,
+      ),
+
+      if (activeTab == 0)
         pSummaryOutline(s, slots, client, advisor, analysis),
-      if (sessionTab == 1 && s['status'] == 'ready') ...orbisDocumentCards(),
-      if (sessionTab == 1 && s['status'] != 'ready')
-        pEmpty(
-          '文档暂未就绪',
-          s['status'] == 'insufficient'
-              ? '有效信息不足时不生成看似完整的建议书，请先补充沟通内容。'
-              : '完成转写与分析后，可查看和编辑AI文档。',
-        ),
-      if (sessionTab == 2) ...[
-        const SizedBox(height: 18),
+
+      if (activeTab == 1) ...[
+        const SizedBox(height: 14),
         Row(
           children: [
-            Expanded(child: pText('对话阅读版', size: 17, weight: FontWeight.w600)),
+            Expanded(child: pText('对话记录', size: 16, weight: FontWeight.w700)),
             TextButton.icon(
               onPressed: turns.isEmpty ? null : pCopyTranscript,
-              icon: const Icon(CupertinoIcons.doc_on_doc, size: 17),
+              icon: const Icon(CupertinoIcons.doc_on_doc, size: 16),
               label: const Text('一键复制', style: TextStyle(fontSize: 12)),
             ),
           ],
         ),
-        const TimedNotice('原始转写保留；角色标注为AI辅助判断，无法确认时明确标注，未提供的时间不补猜。'),
-        const SizedBox(height: 16),
-        if (turns.isEmpty) pEmpty('暂未提供原音文本', '转写完成后会按实际说话人和时间点展示。'),
-        for (final raw in turns) ...[
-          Row(
-            children: [
-              Expanded(
-                child: pText(
-                  '${raw['speaker']?.toString().isNotEmpty == true ? raw['speaker'] : '未区分说话人'}：',
-                  weight: FontWeight.w600,
-                ),
+        const SizedBox(height: 8),
+        if (turns.isEmpty) pEmpty('暂未提供原音文本', '转写完成后会按说话人顺序清晰展示。'),
+        for (final raw in turns)
+          (() {
+            final turn = raw as Map;
+            final speaker = pCleanSpeaker(turn);
+            final ts = pTurnTimeOrNull(turn);
+            return Container(
+              margin: const EdgeInsets.only(bottom: 12),
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 13),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: rule.withValues(alpha: .65)),
               ),
-              TextButton(
-                onPressed: recording || raw['start_ms'] is! num
-                    ? null
-                    : () => audioController.seek(
-                        ((raw['start_ms'] as num) / 1000).toDouble(),
-                      ),
-                child: Text(
-                  pTurnTime(raw as Map),
-                  style: const TextStyle(fontSize: 11),
-                ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      _pSpeakerBracket(speaker),
+                      const Spacer(),
+                      if (ts != null)
+                        InkWell(
+                          borderRadius: BorderRadius.circular(6),
+                          onTap: recording
+                              ? null
+                              : () => audioController.seek(
+                                  ((turn['start_ms'] as num) / 1000).toDouble(),
+                                ),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  CupertinoIcons.play_circle,
+                                  size: 13,
+                                  color: gold,
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  ts,
+                                  style: const TextStyle(
+                                    fontSize: 11.5,
+                                    color: gold,
+                                    fontWeight: FontWeight.w600,
+                                    fontFeatures: [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  pText(turn['text'].toString(), size: 14.5, height: 1.75),
+                ],
               ),
-            ],
-          ),
-          pText(raw['text'].toString(), size: 15, height: 2),
-          const SizedBox(height: 20),
-        ],
+            );
+          })(),
       ],
-      const SizedBox(height: 22),
+      const SizedBox(height: 20),
       TextButton(
         onPressed: busy ? null : pDeleteSession,
         child: const Text(
