@@ -49,6 +49,8 @@ final class SPSNativeBridge: NSObject, FlutterPlugin, QLPreviewControllerDataSou
   }
   func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     switch call.method {
+    case "appVersion":
+      result(["version": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "", "build": Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""])
     case "speechStart":
       stopSpeech()
       let startGeneration = speechGeneration

@@ -7,6 +7,18 @@ import 'package:path_provider/path_provider.dart';
 /// iOS 令牌放 Keychain；业务草稿保留在本机私有目录并按服务器和账号隔离。
 class LocalState {
   static const native = MethodChannel('sps/native');
+  static final Future<String> applicationVersion = _readApplicationVersion();
+  static Future<String> _readApplicationVersion() async {
+    try {
+      final value = await native.invokeMapMethod<String, dynamic>('appVersion');
+      final version = value?['version']?.toString() ?? '';
+      final build = value?['build']?.toString() ?? '';
+      return version.isEmpty ? 'Orbis' : 'Orbis $version ($build)';
+    } catch (_) {
+      return 'Orbis';
+    }
+  }
+
   static Future<File> file(String name) async =>
       File('${(await getApplicationSupportDirectory()).path}/$name');
 

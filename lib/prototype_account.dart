@@ -169,7 +169,13 @@ extension _PrototypeAccount on _FieldShellState {
     const SizedBox(height: 10),
     pText('密码仅可修改，不在页面显示现有密码。', size: 11, color: muted),
     const SizedBox(height: 14),
-    Center(child: pText('Orbis 1.3.1 (6)', size: 10, color: muted)),
+    Center(
+      child: FutureBuilder<String>(
+        future: LocalState.applicationVersion,
+        builder: (context, snapshot) =>
+            pText(snapshot.data ?? 'Orbis', size: 10, color: muted),
+      ),
+    ),
   ]);
   Widget pAccountRow(String label, String value) => Padding(
     padding: const EdgeInsets.symmetric(vertical: 10),
