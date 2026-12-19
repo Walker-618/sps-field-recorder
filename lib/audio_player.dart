@@ -109,7 +109,12 @@ class _MeetingAudioPlayerState extends State<MeetingAudioPlayer> {
         final dir = await Directory(
           '${(await getTemporaryDirectory()).path}/orbis-audio/$namespace',
         ).create(recursive: true);
-        final ext = widget.mime.contains('caf')
+        final useCompatible =
+            widget.localFile == null &&
+            (widget.mime.contains('caf') || widget.mime.contains('webm'));
+        final ext = useCompatible
+            ? 'm4a'
+            : widget.mime.contains('caf')
             ? 'caf'
             : widget.mime.contains('mpeg')
             ? 'mp3'
@@ -124,7 +129,7 @@ class _MeetingAudioPlayerState extends State<MeetingAudioPlayer> {
           await file.writeAsBytes(
             await widget.api.audio(
               widget.sessionId,
-              compatible: widget.mime.contains('webm'),
+              compatible: useCompatible,
             ),
             flush: true,
           );

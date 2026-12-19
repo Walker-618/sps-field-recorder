@@ -257,7 +257,7 @@ void main() {
     await tester.tap(find.text('记录跟进'));
     await tester.pumpAndSettle();
     await shot('followup');
-    await tester.tap(find.text('点击语音输入').first);
+    await tester.tap(find.byKey(const ValueKey('沟通内容')));
     await tester.pumpAndSettle();
     await shot('dictation');
     await tester.tap(find.text('完成'));

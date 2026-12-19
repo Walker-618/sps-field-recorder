@@ -390,10 +390,9 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
     today = result['date'] as String;
     todayTasks = await api!.rows('v2/tasks', {
       'status': tasksDone ? 'done' : 'open',
-      if (!tasksDone) 'day': today,
     });
     openTaskCount = tasksDone
-        ? (await api!.rows('v2/tasks', {'status': 'open', 'day': today})).length
+        ? (await api!.rows('v2/tasks', {'status': 'open'})).length
         : todayTasks.length;
     await orbisLoadCustomers();
     await orbisLoadMeetings();
@@ -1885,11 +1884,11 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
             _ => prototypeHome(),
           }
         : login();
-    final tab = page == 'customers'
+    final tab = page == 'home'
         ? 0
         : page == 'reports'
-        ? 2
-        : 1;
+        ? 1
+        : 2;
     return PopScope(
       canPop: !connected || ['home', 'customers', 'reports'].contains(page),
       onPopInvokedWithResult: (didPop, result) {
@@ -1986,7 +1985,7 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
-                              '${paused ? '已暂停' : '会谈录音中'} · ${people[clipCustomer] ?? '原客户'}',
+                              '${paused ? '已暂停录音' : '正在录音'} · ${people[clipCustomer] ?? '原客户'}',
                               style: const TextStyle(color: gold, fontSize: 11),
                             ),
                           ),
@@ -2022,12 +2021,17 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
             connected && ['customers', 'home', 'reports'].contains(page)
             ? prototypeNavigation(tab)
             : connected && page == 'client'
-            ? SafeArea(
-                top: false,
-                child: Container(
-                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+            ? Container(
+                decoration: const BoxDecoration(
                   color: Colors.white,
-                  child: prototypeCustomerActions(),
+                  border: Border(top: BorderSide(color: rule)),
+                ),
+                child: SafeArea(
+                  top: false,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+                    child: prototypeCustomerActions(),
+                  ),
                 ),
               )
             : null,

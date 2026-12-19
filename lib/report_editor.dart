@@ -231,37 +231,83 @@ class _ReportEditorState extends State<ReportEditor> {
                         ),
                         child: Row(
                           children: [
-                            // 当前为三种版式的图片占位，后续可替换后台缩略图。
+                            // 三套正式品牌主题配色预览卡：邦拓暖白橘红 / 宸曜象牙柔金 / 私人银行深蓝细线
                             Container(
                               width: 74,
                               height: 105,
-                              padding: const EdgeInsets.all(9),
+                              padding: const EdgeInsets.all(8),
                               decoration: BoxDecoration(
-                                color: style['id'] == 'warm'
-                                    ? const Color(0xffeee9df)
-                                    : const Color(0xffe2eaf5),
+                                color: style['id'] == 'cycapital' ||
+                                        style['id'] == 'warm'
+                                    ? const Color(0xfffcfbf7)
+                                    : style['id'] == 'bontop' ||
+                                          style['id'] == 'action'
+                                    ? const Color(0xfffaf9f6)
+                                    : const Color(0xfffbfcfc),
                                 borderRadius: BorderRadius.circular(7),
+                                border: Border.all(
+                                  color: style['id'] == 'bontop' ||
+                                          style['id'] == 'action'
+                                      ? const Color(0xffe6cfc6)
+                                      : style['id'] == 'cycapital' ||
+                                            style['id'] == 'warm'
+                                      ? const Color(0xffe4dcc7)
+                                      : const Color(0xffc9d6da),
+                                ),
                               ),
                               child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Container(
-                                    height: style['id'] == 'private' ? 42 : 25,
-                                    color: const Color(0xffb9c9de),
-                                    alignment: Alignment.center,
-                                    child: const Text(
-                                      '图片占位',
-                                      style: TextStyle(
-                                        fontSize: 10,
-                                        color: _ink,
-                                      ),
+                                    height: 36,
+                                    width: double.infinity,
+                                    padding: const EdgeInsets.all(6),
+                                    decoration: BoxDecoration(
+                                      color: style['id'] == 'bontop' ||
+                                              style['id'] == 'action'
+                                          ? const Color(0xff242420)
+                                          : style['id'] == 'cycapital' ||
+                                                style['id'] == 'warm'
+                                          ? const Color(0xfff3eee1)
+                                          : const Color(0xff173e52),
+                                      borderRadius: BorderRadius.circular(3),
+                                    ),
+                                    alignment: Alignment.bottomLeft,
+                                    child: Container(
+                                      width: 24,
+                                      height: 3,
+                                      color: style['id'] == 'bontop' ||
+                                              style['id'] == 'action'
+                                          ? const Color(0xffcf4c32)
+                                          : style['id'] == 'cycapital' ||
+                                                style['id'] == 'warm'
+                                          ? const Color(0xffad873e)
+                                          : const Color(0xffd9c293),
                                     ),
                                   ),
                                   const SizedBox(height: 8),
-                                  Container(height: 5, color: _blue),
-                                  const SizedBox(height: 8),
-                                  Container(height: 3, color: Colors.white),
+                                  Container(
+                                    height: 5,
+                                    width: 44,
+                                    color: style['id'] == 'bontop' ||
+                                            style['id'] == 'action'
+                                        ? const Color(0xffcf4c32)
+                                        : style['id'] == 'cycapital' ||
+                                              style['id'] == 'warm'
+                                        ? const Color(0xffad873e)
+                                        : const Color(0xff173e52),
+                                  ),
+                                  const SizedBox(height: 7),
+                                  Container(
+                                    height: 4,
+                                    color: const Color(0xffd9dfe6),
+                                  ),
                                   const SizedBox(height: 5),
-                                  Container(height: 3, color: Colors.white),
+                                  Container(
+                                    height: 4,
+                                    width: 38,
+                                    color: const Color(0xffd9dfe6),
+                                  ),
                                 ],
                               ),
                             ),
@@ -827,9 +873,22 @@ Future<void> previewSavedReport(
   Map report, {
   bool pdf = true,
 }) async {
+  const native = MethodChannel('sps/native');
   if (!pdf) {
-    await const MethodChannel('sps/native')
-        .invokeMethod('openURL', report['h5_url']);
+    try {
+      final bytes = await api.file('v2/reports/${report['id']}/h5');
+      final html = utf8.decode(bytes);
+      final title = report['audience'] == 'advisor' ? '销售顾问复盘 · H5' : '客户建议书 · H5';
+      final shown = await native.invokeMethod<bool>('previewHTML', {
+        'html': html,
+        'title': title,
+        'baseUrl': api.server.origin,
+      });
+      if (shown == true) return;
+    } catch (_) {
+      // 非 iOS 或预览器不可用时安全回退浏览器打开
+    }
+    await native.invokeMethod('openURL', report['h5_url']);
     return;
   }
   final bytes = await api.file('v2/reports/${report['id']}/pdf');
@@ -838,6 +897,17 @@ Future<void> previewSavedReport(
   );
   await file.writeAsBytes(bytes, flush: true);
   await LocalState.preview(file);
+}
+
+Future<void> openInAppShareUrl(String url) async {
+  const native = MethodChannel('sps/native');
+  try {
+    final opened = await native.invokeMethod<bool>('openInAppURL', url);
+    if (opened == true) return;
+  } catch (_) {
+    // 非 iOS 回退系统浏览器
+  }
+  await native.invokeMethod('openURL', url);
 }
 
 Future<void> copyReportLink(Map report) => Clipboard.setData(

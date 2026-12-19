@@ -84,12 +84,14 @@ void main() {
       findsOneWidget,
     );
     expect(
-      tester.getCenter(find.byKey(const ValueKey('nav-customers'))).dx,
-      lessThan(tester.getCenter(find.byKey(const ValueKey('nav-home'))).dx),
-    );
-    expect(
       tester.getCenter(find.byKey(const ValueKey('nav-home'))).dx,
       lessThan(tester.getCenter(find.byKey(const ValueKey('nav-reports'))).dx),
+    );
+    expect(
+      tester.getCenter(find.byKey(const ValueKey('nav-reports'))).dx,
+      lessThan(
+        tester.getCenter(find.byKey(const ValueKey('nav-customers'))).dx,
+      ),
     );
     expect(find.text('安排都处理好了'), findsOneWidget);
     expect(find.text('记录跟进'), findsNothing);
@@ -132,13 +134,7 @@ void main() {
     expect(find.text('选择跟进客户'), findsNothing);
     expect(find.text('客户跟进'), findsOneWidget);
     expect(find.text('测试甲'), findsOneWidget);
-    expect(
-      tester
-          .widget<TextField>(find.byKey(const ValueKey('沟通内容')))
-          .controller!
-          .text,
-      isEmpty,
-    );
+    expect(find.text('点击语音或文本输入沟通内容'), findsOneWidget);
   });
   testWidgets('客户开始会谈直达准备，置顶在顶部并与列表同步', (tester) async {
     await tester.pumpWidget(FieldApp(autoRestore: false, initialApi: fake()));
@@ -211,8 +207,12 @@ void main() {
     await tester.tap(find.text('记录跟进'));
     await tester.pumpAndSettle();
     expect(find.byType(DropdownButtonFormField<String>), findsNothing);
-    await tester.enterText(find.byKey(const ValueKey('沟通内容')), '本客户未提交的跟进内容');
-    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.byKey(const ValueKey('沟通内容')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, '本客户未提交的跟进内容');
+    await tester.tap(find.text('完成'));
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pumpAndSettle();
     expect(find.text('草稿已自动保存'), findsOneWidget);
     tester.view.viewInsets = const FakeViewPadding(bottom: 300);
     await tester.pumpAndSettle();
@@ -227,13 +227,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('记录跟进'));
     await tester.pumpAndSettle();
-    expect(
-      tester
-          .widget<TextField>(find.byKey(const ValueKey('沟通内容')))
-          .controller!
-          .text,
-      '本客户未提交的跟进内容',
-    );
+    expect(find.text('本客户未提交的跟进内容'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     tester.view.resetPhysicalSize();
     tester.view.resetDevicePixelRatio();

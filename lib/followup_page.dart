@@ -205,6 +205,9 @@ class _FollowupPageState extends State<FollowupPage>
 
   Future<void> submit() async {
     if (text.text.trim().isEmpty) throw const Failure('请填写沟通内容。');
+    if (next.text.trim().isNotEmpty && day == null) {
+      throw const Failure('填写了下一步处理事项，请先选择处理日期。');
+    }
     if (day != null && next.text.trim().isEmpty) {
       throw const Failure('请选择日期对应的下一步事项，或清除日期。');
     }
@@ -233,43 +236,84 @@ class _FollowupPageState extends State<FollowupPage>
     String title,
     int maxLength, {
     bool large = false,
-  }) => Container(
-    decoration: BoxDecoration(
+  }) {
+    final content = controller.text.trim();
+    final empty = content.isEmpty;
+    return Material(
       color: Colors.white,
       borderRadius: BorderRadius.circular(20),
-    ),
-    padding: const EdgeInsets.all(16),
-    child: Column(
-      children: [
-        TextField(
-          key: ValueKey(title),
-          controller: controller,
-          enabled: !busy,
-          minLines: large ? 5 : 2,
-          maxLines: large ? 12 : 5,
-          maxLength: maxLength,
-          decoration: const InputDecoration(
-            border: InputBorder.none,
-            enabledBorder: InputBorder.none,
-            focusedBorder: InputBorder.none,
-            disabledBorder: InputBorder.none,
-            filled: true,
-            fillColor: Colors.white,
+      child: InkWell(
+        key: ValueKey(title),
+        borderRadius: BorderRadius.circular(20),
+        onTap: busy ? null : () => voice(controller, title, maxLength),
+        child: Container(
+          width: double.infinity,
+          constraints: BoxConstraints(minHeight: large ? 132 : 84),
+          padding: const EdgeInsets.all(18),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(
+              color: empty
+                  ? const Color(0xffdce4ef)
+                  : const Color(0xff4968ba).withValues(alpha: .32),
+            ),
           ),
+          child: empty
+              ? Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      Icons.mic_none_rounded,
+                      size: large ? 30 : 24,
+                      color: const Color(0xff4968ba),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      '点击语音或文本输入$title',
+                      style: const TextStyle(
+                        fontSize: 14,
+                        color: Color(0xff52657b),
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ],
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      controller.text,
+                      style: const TextStyle(
+                        fontSize: 15,
+                        height: 1.75,
+                        color: Color(0xff24344b),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    const Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        Icon(
+                          Icons.edit_note_rounded,
+                          size: 16,
+                          color: Color(0xff4968ba),
+                        ),
+                        SizedBox(width: 4),
+                        Text(
+                          '点击继续编辑或语音输入',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: Color(0xff4968ba),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
         ),
-        Align(
-          alignment: controller.text.isEmpty
-              ? Alignment.center
-              : Alignment.centerRight,
-          child: TextButton.icon(
-            onPressed: busy ? null : () => voice(controller, title, maxLength),
-            icon: const Icon(Icons.mic_none_rounded),
-            label: Text(controller.text.isEmpty ? '点击语音输入' : '继续语音输入'),
-          ),
-        ),
-      ],
-    ),
-  );
+      ),
+    );
+  }
   @override
   Widget build(BuildContext context) => PopScope(
     canPop: !busy,
@@ -356,11 +400,38 @@ class _FollowupPageState extends State<FollowupPage>
             ListTile(
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(18),
+                side: BorderSide(
+                  color: next.text.trim().isNotEmpty && day == null
+                      ? const Color(0xffcf4c32)
+                      : Colors.transparent,
+                ),
               ),
               tileColor: Colors.white,
-              leading: const Icon(Icons.calendar_today_outlined),
-              title: Text(day ?? '添加处理日期（可选）'),
-              subtitle: const Text('填写事项和日期后，才会生成待办'),
+              leading: Icon(
+                Icons.calendar_today_outlined,
+                color: next.text.trim().isNotEmpty && day == null
+                    ? const Color(0xffcf4c32)
+                    : null,
+              ),
+              title: Text(
+                day ??
+                    (next.text.trim().isNotEmpty
+                        ? '请选择处理日期（必选）'
+                        : '添加处理日期'),
+                style: TextStyle(
+                  color: next.text.trim().isNotEmpty && day == null
+                      ? const Color(0xffcf4c32)
+                      : null,
+                  fontWeight: next.text.trim().isNotEmpty && day == null
+                      ? FontWeight.w600
+                      : FontWeight.w400,
+                ),
+              ),
+              subtitle: Text(
+                next.text.trim().isNotEmpty
+                    ? '已填写下一步事项，必须选择处理日期以生成待办'
+                    : '填写下一步处理事项后，需选择处理日期',
+              ),
               trailing: day == null
                   ? null
                   : IconButton(

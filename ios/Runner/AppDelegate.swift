@@ -4,6 +4,8 @@ import Security
 import QuickLook
 import AVFoundation
 import Speech
+import SafariServices
+import WebKit
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
@@ -26,6 +28,49 @@ import Speech
   }
 }
 
+final class SPSHTMLPreviewController: UIViewController {
+  private let htmlContent: String
+  private let baseURL: URL?
+  private let pageTitle: String
+
+  init(html: String, baseURL: URL?, title: String) {
+    self.htmlContent = html
+    self.baseURL = baseURL
+    self.pageTitle = title
+    super.init(nibName: nil, bundle: nil)
+  }
+
+  required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+  override func viewDidLoad() {
+    super.viewDidLoad()
+    view.backgroundColor = .systemBackground
+    title = pageTitle
+    navigationItem.rightBarButtonItem = UIBarButtonItem(
+      title: "完成",
+      style: .done,
+      target: self,
+      action: #selector(closePreview)
+    )
+    let config = WKWebViewConfiguration()
+    config.allowsInlineMediaPlayback = true
+    let webView = WKWebView(frame: .zero, configuration: config)
+    webView.translatesAutoresizingMaskIntoConstraints = false
+    view.addSubview(webView)
+    NSLayoutConstraint.activate([
+      webView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+      webView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+      webView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+      webView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+    ])
+    webView.loadHTMLString(htmlContent, baseURL: baseURL)
+  }
+
+  @objc private func closePreview() {
+    dismiss(animated: true)
+  }
+}
+
 final class SPSNativeBridge: NSObject, FlutterPlugin, QLPreviewControllerDataSource {
   private let speechEngine = AVAudioEngine()
   private var speechRequest: SFSpeechAudioBufferRecognitionRequest?
@@ -43,10 +88,30 @@ final class SPSNativeBridge: NSObject, FlutterPlugin, QLPreviewControllerDataSou
     kSecAttrService as String: "sps.advisor.session",
     kSecAttrAccount as String: "primary"
   ]
+
   static func register(with registrar: FlutterPluginRegistrar) {
     let channel = FlutterMethodChannel(name: "sps/native", binaryMessenger: registrar.messenger())
     registrar.addMethodCallDelegate(SPSNativeBridge(), channel: channel)
   }
+
+  private func resolvedSandboxPath(_ path: String) -> URL? {
+    let url = URL(fileURLWithPath: path).resolvingSymlinksInPath()
+    let home = URL(fileURLWithPath: NSHomeDirectory()).resolvingSymlinksInPath().path
+    guard url.path.hasPrefix(home + "/"), FileManager.default.fileExists(atPath: url.path) else {
+      return nil
+    }
+    return url
+  }
+
+  private func topViewController() -> UIViewController? {
+    var presenter = UIApplication.shared.connectedScenes
+      .compactMap { $0 as? UIWindowScene }
+      .flatMap { $0.windows }
+      .first { $0.isKeyWindow }?.rootViewController
+    while let top = presenter?.presentedViewController { presenter = top }
+    return presenter
+  }
+
   func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     switch call.method {
     case "appVersion":
@@ -69,7 +134,6 @@ final class SPSNativeBridge: NSObject, FlutterPlugin, QLPreviewControllerDataSou
               self.speechText = ""; self.speechLevel = 0; self.speechError = ""
               let request = SFSpeechAudioBufferRecognitionRequest()
               request.shouldReportPartialResults = true
-              // Prefer on-device recognition when supported; availability is handled by Apple's service.
               if recognizer.supportsOnDeviceRecognition { request.requiresOnDeviceRecognition = true }
               self.speechRequest = request
               let input = self.speechEngine.inputNode
@@ -115,19 +179,48 @@ final class SPSNativeBridge: NSObject, FlutterPlugin, QLPreviewControllerDataSou
       guard let raw = call.arguments as? String, let url = URL(string: raw), let scheme = url.scheme, ["https", "http", "tel"].contains(scheme), url.user == nil, url.password == nil else { result(false); return }
       if scheme == "tel", raw.range(of: "^tel:\\+?[0-9]{5,20}$", options: .regularExpression) == nil { result(false); return }
       DispatchQueue.main.async { UIApplication.shared.open(url, options: [:]) { result($0) } }
+    case "openInAppURL":
+      guard let raw = call.arguments as? String, let url = URL(string: raw), let scheme = url.scheme, ["https", "http"].contains(scheme), url.user == nil, url.password == nil else { result(false); return }
+      DispatchQueue.main.async {
+        guard let presenter = self.topViewController() else { result(false); return }
+        let safari = SFSafariViewController(url: url)
+        safari.modalPresentationStyle = .pageSheet
+        presenter.present(safari, animated: true) { result(true) }
+      }
+    case "previewHTML":
+      guard let args = call.arguments as? [String: Any], let html = args["html"] as? String else { result(false); return }
+      let pageTitle = (args["title"] as? String) ?? "H5 预览"
+      let base = (args["baseUrl"] as? String).flatMap { URL(string: $0) }
+      DispatchQueue.main.async {
+        guard let presenter = self.topViewController() else { result(false); return }
+        let viewer = SPSHTMLPreviewController(html: html, baseURL: base, title: pageTitle)
+        let nav = UINavigationController(rootViewController: viewer)
+        nav.modalPresentationStyle = .fullScreen
+        presenter.present(nav, animated: true) { result(true) }
+      }
     case "audioLoad":
-      guard let path = call.arguments as? String else { result(false); return }
-      let url = URL(fileURLWithPath: path).resolvingSymlinksInPath()
-      guard url.path.hasPrefix(NSHomeDirectory() + "/"), FileManager.default.fileExists(atPath: url.path) else { result(FlutterError(code: "file", message: "原音文件不可用", details: nil)); return }
+      guard let path = call.arguments as? String, let url = resolvedSandboxPath(path) else {
+        result(FlutterError(code: "file", message: "原音文件不可用", details: nil)); return
+      }
       do {
         audioPlayer?.stop()
-        try AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
-        try AVAudioSession.sharedInstance().setActive(true)
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.playback, mode: .default, options: [])
+        try session.setActive(true)
         audioPlayer = try AVAudioPlayer(contentsOf: url)
         audioPlayer?.prepareToPlay()
         result(["duration": audioPlayer?.duration ?? 0])
-      } catch { result(FlutterError(code: "audio", message: "无法读取此音频格式", details: nil)) }
-    case "audioPlay": result(audioPlayer?.play() ?? false)
+      } catch {
+        result(FlutterError(code: "audio", message: "无法读取此音频格式", details: nil))
+      }
+    case "audioPlay":
+      if let player = audioPlayer {
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [])
+        try? AVAudioSession.sharedInstance().setActive(true)
+        result(player.play())
+      } else {
+        result(false)
+      }
     case "audioPause": audioPlayer?.pause(); result(true)
     case "audioStop":
       if audioPlayer != nil {
@@ -165,17 +258,12 @@ final class SPSNativeBridge: NSObject, FlutterPlugin, QLPreviewControllerDataSou
       let status = SecItemDelete(query as CFDictionary)
       result(status == errSecSuccess || status == errSecItemNotFound)
     case "previewFile":
-      guard let path = call.arguments as? String else { result(false); return }
-      let url = URL(fileURLWithPath: path).resolvingSymlinksInPath()
-      guard url.path.hasPrefix(NSHomeDirectory() + "/"), FileManager.default.fileExists(atPath: url.path) else {
+      guard let path = call.arguments as? String, let url = resolvedSandboxPath(path) else {
         result(FlutterError(code: "file", message: "预览文件不存在", details: nil)); return
       }
       previewURL = url
       DispatchQueue.main.async {
-        var presenter = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-          .flatMap { $0.windows }.first { $0.isKeyWindow }?.rootViewController
-        while let top = presenter?.presentedViewController { presenter = top }
-        guard let presenter = presenter else { result(false); return }
+        guard let presenter = self.topViewController() else { result(false); return }
         let controller = QLPreviewController()
         controller.dataSource = self
         presenter.present(controller, animated: true) { result(true) }
@@ -183,6 +271,7 @@ final class SPSNativeBridge: NSObject, FlutterPlugin, QLPreviewControllerDataSou
     default: result(FlutterMethodNotImplemented)
     }
   }
+
   private func stopSpeech() {
     let wasActive = speechActive || speechTapInstalled
     speechActive = false
@@ -193,6 +282,7 @@ final class SPSNativeBridge: NSObject, FlutterPlugin, QLPreviewControllerDataSou
     speechTask = nil; speechRequest = nil; speechLevel = 0
     if wasActive { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
   }
+
   func numberOfPreviewItems(in controller: QLPreviewController) -> Int { previewURL == nil ? 0 : 1 }
   func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem {
     previewURL! as NSURL

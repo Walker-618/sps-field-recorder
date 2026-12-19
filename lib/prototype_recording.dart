@@ -111,16 +111,29 @@ extension _PrototypeRecording on _FieldShellState {
           ),
         ),
         const SizedBox(height: 16),
-        pText('上传成功后，AI详情、文档和原音文本会显示实际整理状态。', size: 11, color: muted),
-        const SizedBox(height: 26),
-        TextButton(
-          onPressed: busy || stopping
-              ? null
-              : () => controlRecording(orbisCancelRecording),
-          child: const Text(
-            '取消本次会谈记录',
-            style: TextStyle(fontSize: 12, color: Color(0xffa64722)),
-          ),
+        pText('上传成功后，AI总结、文档和原音文本会显示实际整理状态。', size: 11, color: muted),
+        const SizedBox(height: 18),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            OutlinedButton.icon(
+              onPressed: busy || stopping
+                  ? null
+                  : () => controlRecording(orbisRestartRecording),
+              icon: const Icon(CupertinoIcons.refresh, size: 16),
+              label: const Text('重新开始录制', style: TextStyle(fontSize: 12)),
+            ),
+            const SizedBox(width: 12),
+            TextButton(
+              onPressed: busy || stopping
+                  ? null
+                  : () => controlRecording(orbisCancelRecording),
+              child: const Text(
+                '取消本次记录',
+                style: TextStyle(fontSize: 12, color: Color(0xffa64722)),
+              ),
+            ),
+          ],
         ),
       ]);
     }
@@ -222,12 +235,26 @@ extension _PrototypeRecording on _FieldShellState {
           color: muted,
         ),
       ),
-      TextButton(
-        onPressed: () => controlRecording(orbisCancelRecording),
-        child: const Text(
-          '取消本次会谈记录',
-          style: TextStyle(fontSize: 12, color: Color(0xffa64722)),
-        ),
+      Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          TextButton.icon(
+            onPressed: () => controlRecording(orbisRestartRecording),
+            icon: const Icon(CupertinoIcons.refresh, size: 15, color: navy),
+            label: const Text(
+              '重新开始录制',
+              style: TextStyle(fontSize: 12, color: navy),
+            ),
+          ),
+          const SizedBox(width: 14),
+          TextButton(
+            onPressed: () => controlRecording(orbisCancelRecording),
+            child: const Text(
+              '取消本次会谈记录',
+              style: TextStyle(fontSize: 12, color: Color(0xffa64722)),
+            ),
+          ),
+        ],
       ),
     ]);
   }

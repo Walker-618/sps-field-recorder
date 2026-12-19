@@ -63,6 +63,7 @@ class DictationSheet extends StatefulWidget {
 class _DictationSheetState extends State<DictationSheet>
     with WidgetsBindingObserver {
   late final controller = TextEditingController.fromValue(widget.initial);
+  final focusNode = FocusNode();
   Timer? poll;
   bool recording = false, busy = false, polling = false;
   String error = '', before = '', after = '';
@@ -71,7 +72,15 @@ class _DictationSheetState extends State<DictationSheet>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    if (!controller.selection.isValid) {
+      controller.selection = TextSelection.collapsed(
+        offset: controller.text.length,
+      );
+    }
     controller.addListener(() => widget.onChanged(controller.value));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) focusNode.requestFocus();
+    });
   }
 
   @override
@@ -83,6 +92,7 @@ class _DictationSheetState extends State<DictationSheet>
         LocalState.native.invokeMethod('speechStop').catchError((_) => null),
       );
     }
+    focusNode.dispose();
     controller.dispose();
     super.dispose();
   }
@@ -126,7 +136,9 @@ class _DictationSheetState extends State<DictationSheet>
       error = '';
     });
     try {
-      FocusScope.of(context).unfocus();
+      // 收起软键盘但保持输入框焦点与蓝色闪烁光标清晰可见，方便确认语音插入位置
+      await SystemChannels.textInput.invokeMethod('TextInput.hide');
+      focusNode.requestFocus();
       final sel = controller.selection;
       final start = sel.isValid ? sel.start : controller.text.length;
       final end = sel.isValid ? sel.end : start;
@@ -226,11 +238,23 @@ class _DictationSheetState extends State<DictationSheet>
               Expanded(
                 child: TextField(
                   controller: controller,
+                  focusNode: focusNode,
+                  autofocus: true,
+                  readOnly: recording,
+                  showCursor: true,
+                  cursorColor: const Color(0xff4968ba),
+                  cursorWidth: 2.5,
+                  cursorRadius: const Radius.circular(2),
                   textAlignVertical: TextAlignVertical.top,
                   maxLength: widget.maxLength,
                   expands: true,
                   minLines: null,
                   maxLines: null,
+                  style: const TextStyle(
+                    fontSize: 16,
+                    height: 1.7,
+                    color: Color(0xff24344b),
+                  ),
                   onTap: () {
                     if (recording) {
                       final selection = controller.selection;

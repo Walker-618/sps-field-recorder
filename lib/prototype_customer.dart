@@ -219,19 +219,30 @@ extension _PrototypeCustomer on _FieldShellState {
     final stage = currentCustomer['stage']?.toString() ?? '初次接触';
     final stageIndex = ['初次接触', '需求沟通', '方案沟通', '已成交'].indexOf(stage);
     final pending = tasks.where((t) => t['status'] != 'done').toList();
+    // 动态包含：跟进、会谈（聚合其文档进度，不再拆散乱列）与日程安排
+    final docsBySession = <String, List<Map<String, dynamic>>>{};
+    for (final d in customerDocuments) {
+      final map = Map<String, dynamic>.from(d as Map);
+      final sid = map['session_id']?.toString() ?? '';
+      if (sid.isNotEmpty) {
+        docsBySession.putIfAbsent(sid, () => []).add(map);
+      }
+    }
     final events =
         <Map<String, dynamic>>[
           for (final f in followups) {...f, 'kind': 'followup'},
           for (final s in sessions)
-            {...Map<String, dynamic>.from(s as Map), 'kind': 'meeting'},
-          for (final d in customerDocuments)
-            {...Map<String, dynamic>.from(d as Map), 'kind': 'report'},
-          for (final d in reports)
-            {...Map<String, dynamic>.from(d as Map), 'kind': 'legacy'},
+            {
+              ...Map<String, dynamic>.from(s as Map),
+              'kind': 'meeting',
+              'docs': docsBySession[s['id']?.toString() ?? ''] ?? [],
+            },
+          for (final t in tasks)
+            {...Map<String, dynamic>.from(t), 'kind': 'task'},
         ]..sort(
-          (a, b) => (b['created_at'] ?? '').toString().compareTo(
-            (a['created_at'] ?? '').toString(),
-          ),
+          (a, b) => (b['created_at'] ?? b['due_date'] ?? '')
+              .toString()
+              .compareTo((a['created_at'] ?? a['due_date'] ?? '').toString()),
         );
     return list([
       const SizedBox(height: 10),
@@ -343,77 +354,175 @@ extension _PrototypeCustomer on _FieldShellState {
       ),
       const SizedBox(height: 18),
       if (filter == '概览') ...[
-        Container(
-          padding: const EdgeInsets.all(18),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(22),
-            border: const Border(left: BorderSide(color: gold, width: 3)),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+        if (pending.isEmpty)
+          Container(
+            padding: const EdgeInsets.all(18),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(22),
+              border: const Border(left: BorderSide(color: gold, width: 3)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                pText('下一步 · 尚待安排', size: 11, color: muted),
+                const SizedBox(height: 7),
+                pText('安排下一次联系', size: 17, weight: FontWeight.w600),
+                const SizedBox(height: 8),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton(
+                    onPressed: busy ? null : addTask,
+                    style: TextButton.styleFrom(
+                      padding: EdgeInsets.zero,
+                      minimumSize: const Size(0, 36),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text('安排待办', style: TextStyle(fontSize: 12)),
+                        SizedBox(width: 6),
+                        Icon(CupertinoIcons.chevron_right, size: 16),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          )
+        else ...[
+          Row(
             children: [
               pText(
-                pending.isEmpty
-                    ? '下一步 · 尚待安排'
-                    : '下一步 · ${pending.first['due_date']}',
-                size: 11,
+                pending.length == 1
+                    ? '下一步安排'
+                    : '待处理安排 · 共 ${pending.length} 项',
+                size: 13,
+                weight: FontWeight.w600,
                 color: muted,
               ),
-              const SizedBox(height: 7),
-              pText(
-                pending.isEmpty
-                    ? '安排下一次联系'
-                    : pending.first['content'].toString(),
-                size: 17,
-                weight: FontWeight.w600,
-              ),
-              const SizedBox(height: 8),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton(
-                  onPressed: busy
-                      ? null
-                      : pending.isEmpty
-                      ? addTask
-                      : () {
-                          taskDetail = pending.first;
-                          taskOrigin = 'client';
-                          navigate('task');
-                        },
+              const Spacer(),
+              if (pending.length > 1)
+                TextButton(
+                  onPressed: () => pShowAllPendingTasks(pending),
                   style: TextButton.styleFrom(
                     padding: EdgeInsets.zero,
-                    minimumSize: const Size(0, 36),
+                    minimumSize: const Size(0, 32),
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   ),
-                  child: Row(
+                  child: const Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Text(
-                        pending.isEmpty ? '安排待办' : '查看事项',
-                        style: const TextStyle(fontSize: 12),
-                      ),
-                      const SizedBox(width: 6),
-                      const Icon(CupertinoIcons.chevron_right, size: 16),
+                      Text('查看全部', style: TextStyle(fontSize: 12)),
+                      SizedBox(width: 3),
+                      Icon(CupertinoIcons.chevron_right, size: 14),
                     ],
                   ),
                 ),
-              ),
             ],
           ),
-        ),
+          const SizedBox(height: 8),
+          SizedBox(
+            height: 146,
+            child: PageView.builder(
+              controller: PageController(
+                viewportFraction: pending.length > 1 ? 0.92 : 1.0,
+              ),
+              padEnds: false,
+              itemCount: pending.length,
+              itemBuilder: (_, idx) {
+                final item = pending[idx];
+                return Padding(
+                  padding: EdgeInsets.only(
+                    right: idx < pending.length - 1 ? 10 : 0,
+                  ),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(22),
+                    onTap: busy
+                        ? null
+                        : () {
+                            taskDetail = item;
+                            taskOrigin = 'client';
+                            navigate('task');
+                          },
+                    child: Container(
+                      padding: const EdgeInsets.all(18),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(22),
+                        border: const Border(
+                          left: BorderSide(color: gold, width: 3),
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Row(
+                            children: [
+                              pText(
+                                '截止 · ${item['due_date']}',
+                                size: 11,
+                                color: gold,
+                                weight: FontWeight.w600,
+                              ),
+                              if (item['due_time']?.toString().isNotEmpty ==
+                                  true)
+                                pText(
+                                  ' ${item['due_time']!.toString().substring(0, 5)}',
+                                  size: 11,
+                                  color: muted,
+                                ),
+                              const Spacer(),
+                              if (pending.length > 1)
+                                pBadge('${idx + 1} / ${pending.length}'),
+                            ],
+                          ),
+                          Text(
+                            item['content'].toString(),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w600,
+                              color: navy,
+                              height: 1.4,
+                            ),
+                          ),
+                          Row(
+                            children: [
+                              pText(
+                                pending.length > 1
+                                    ? '左滑切换 · 点击查看详情'
+                                    : '点击查看安排详情',
+                                size: 11,
+                                color: muted,
+                              ),
+                              const Spacer(),
+                              const Icon(
+                                CupertinoIcons.chevron_right,
+                                size: 15,
+                                color: gold,
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
         const SizedBox(height: 22),
         Row(
           children: [
             pText('信息速览', size: 19, weight: FontWeight.w700),
             const Spacer(),
-            pText(
-              (currentCustomer['ai_brief'] as Map?)?['status'] == 'running'
-                  ? 'AI更新中'
-                  : '动态与会谈整理',
-              size: 10,
-              color: muted,
-            ),
+            if ((currentCustomer['ai_brief'] as Map?)?['status'] == 'running')
+              pText('整理更新中', size: 10, color: muted),
           ],
         ),
         const SizedBox(height: 8),
@@ -474,136 +583,9 @@ extension _PrototypeCustomer on _FieldShellState {
             ),
         ]),
       ],
-      if (filter == '概览') ...[
-        if (aiBrief['message']?.toString().isNotEmpty == true)
-          pText(aiBrief['message'].toString(), size: 11, color: muted),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: TextButton(
-            onPressed: busy
-                ? null
-                : () => run(() async {
-                    await api!.post('v2/customers/$selected/ai-review', {});
-                    await openCustomer(selected!);
-                    message = '已检查信息速览更新状态。';
-                  }),
-            child: const Text('查看详情 / 更新信息速览'),
-          ),
-        ),
-        for (final entry in aiFields.entries)
-          if (entry.value is Map && (entry.value as Map)['evidence'] != null)
-            pText(
-              '${customerFields[entry.key] ?? entry.key} · ${(entry.value as Map)['evidence']}',
-              size: 11,
-              color: muted,
-            ),
-      ],
       if (filter == '动态') ...[
-        if (events.isEmpty) pEmpty('还没有客户动态', '跟进、会谈和文档会按时间保留在这里。'),
-        for (final e in events)
-          Padding(
-            padding: const EdgeInsets.only(left: 6),
-            child: Container(
-              decoration: const BoxDecoration(
-                border: Border(left: BorderSide(color: rule)),
-              ),
-              padding: const EdgeInsets.fromLTRB(22, 0, 0, 22),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  pText(stamp(e['created_at']), size: 11, color: muted),
-                  const SizedBox(height: 7),
-                  if (e['kind'] == 'meeting')
-                    InkWell(
-                      onTap: busy
-                          ? null
-                          : () => run(() => openSession(e['id'].toString())),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          pText(
-                            '会谈 · ${status(e['status'])}',
-                            weight: FontWeight.w600,
-                          ),
-                          const SizedBox(height: 5),
-                          pText('查看本次主要议题、原音与AI文档', size: 13, color: muted),
-                        ],
-                      ),
-                    ),
-                  if (e['kind'] == 'report')
-                    TextButton(
-                      onPressed: busy
-                          ? null
-                          : () => run(() async {
-                              await openSession(e['session_id'].toString());
-                              sessionTab = 1;
-                            }),
-                      style: TextButton.styleFrom(
-                        alignment: Alignment.centerLeft,
-                        padding: EdgeInsets.zero,
-                      ),
-                      child: Text(
-                        '${e['audience'] == 'client' ? '客户建议书' : '顾问复盘'} V${e['version']}',
-                      ),
-                    ),
-                  if (e['kind'] == 'legacy')
-                    TextButton(
-                      onPressed: () => navigate('legacy-reports'),
-                      child: Text('历史建议书 V${e['version']}'),
-                    ),
-                  if (e['kind'] == 'followup') ...[
-                    pText('${e['channel']}跟进', weight: FontWeight.w600),
-                    const SizedBox(height: 6),
-                    pText(
-                      e['body'].toString(),
-                      size: 13,
-                      color: muted,
-                      height: 1.75,
-                    ),
-                    if (e['next_action'] != null)
-                      Container(
-                        margin: const EdgeInsets.only(top: 9),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 8,
-                        ),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(9),
-                        ),
-                        child: pText('下一步 · ${e['next_action']}', size: 12),
-                      ),
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: TextButton(
-                        onPressed: busy
-                            ? null
-                            : () async {
-                                if (await confirm('删除这条跟进？', '已独立安排的待办保留。')) {
-                                  await run(() async {
-                                    await api!.post(
-                                      'v2/followups/${e['id']}/delete',
-                                      {},
-                                    );
-                                    await loadCustomer();
-                                    await refresh();
-                                  });
-                                }
-                              },
-                        child: const Text(
-                          '删除跟进',
-                          style: TextStyle(
-                            fontSize: 11,
-                            color: Color(0xffa64722),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ),
+        if (events.isEmpty) pEmpty('还没有客户动态', '跟进、会谈和日程安排会按时间保留在这里。'),
+        for (final e in events) pTimelineEventCard(e),
       ],
       if (filter == '资料') ...[
         pBox([
@@ -667,12 +649,321 @@ extension _PrototypeCustomer on _FieldShellState {
           ),
       ],
 
-      const SizedBox(height: 24),
-      TextButton(
-        onPressed: busy ? null : pDeleteCustomer,
-        child: const Text('删除客户', style: TextStyle(color: Color(0xffa33b35))),
-      ),
+      const SizedBox(height: 16),
     ]);
+  }
+
+  Future<void> pShowAllPendingTasks(List<Map<String, dynamic>> items) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      useSafeArea: true,
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                pText(
+                  '全部待处理安排 (${items.length})',
+                  size: 19,
+                  weight: FontWeight.w700,
+                ),
+                const Spacer(),
+                TextButton.icon(
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    addTask();
+                  },
+                  icon: const Icon(CupertinoIcons.plus, size: 16),
+                  label: const Text('新增安排'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(ctx).height * 0.58,
+              ),
+              child: ListView.separated(
+                shrinkWrap: true,
+                itemCount: items.length,
+                separatorBuilder: (_, _) => const SizedBox(height: 10),
+                itemBuilder: (_, idx) {
+                  final t = items[idx];
+                  return Material(
+                    color: cream,
+                    borderRadius: BorderRadius.circular(16),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(16),
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        taskDetail = t;
+                        taskOrigin = 'client';
+                        navigate('task');
+                      },
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  pText(
+                                    t['content'].toString(),
+                                    size: 15,
+                                    weight: FontWeight.w600,
+                                  ),
+                                  const SizedBox(height: 6),
+                                  pText(
+                                    '截止 ${t['due_date']}${t['due_time'] == null ? '' : ' ${t['due_time'].toString().substring(0, 5)}'}',
+                                    size: 12,
+                                    color: gold,
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const Icon(
+                              CupertinoIcons.chevron_right,
+                              size: 16,
+                              color: muted,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget pTimelineEventCard(Map<String, dynamic> e) {
+    final kind = e['kind']?.toString() ?? '';
+    final isMeeting = kind == 'meeting';
+    final isTask = kind == 'task';
+    final isFollowup = kind == 'followup';
+
+    String badgeText = '动态';
+    Color badgeColor = gold;
+    IconData badgeIcon = CupertinoIcons.circle_fill;
+    if (isMeeting) {
+      badgeText = '会谈记录';
+      badgeColor = const Color(0xff2c5d8a);
+      badgeIcon = CupertinoIcons.mic_fill;
+    } else if (isTask) {
+      badgeText = e['status'] == 'done' ? '安排 · 已完成' : '安排 · 待处理';
+      badgeColor = e['status'] == 'done'
+          ? const Color(0xff227965)
+          : const Color(0xffc96b28);
+      badgeIcon = CupertinoIcons.calendar;
+    } else if (isFollowup) {
+      badgeText = '${e['channel'] ?? ''}跟进';
+      badgeColor = gold;
+      badgeIcon = CupertinoIcons.chat_bubble_text_fill;
+    }
+
+    final docs = (e['docs'] as List? ?? []).cast<Map<String, dynamic>>();
+    final clientDoc = docs.where((d) => d['audience'] == 'client').firstOrNull;
+    final advisorDoc = docs
+        .where((d) => d['audience'] == 'advisor')
+        .firstOrNull;
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: rule.withValues(alpha: .7)),
+      ),
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(20),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(20),
+          onTap: busy
+              ? null
+              : isMeeting
+              ? () => run(() => openSession(e['id'].toString()))
+              : isTask
+              ? () {
+                  taskDetail = e;
+                  taskOrigin = 'client';
+                  navigate('task');
+                }
+              : null,
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 9,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: badgeColor.withValues(alpha: .11),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(badgeIcon, size: 12, color: badgeColor),
+                          const SizedBox(width: 5),
+                          pText(
+                            badgeText,
+                            size: 11,
+                            color: badgeColor,
+                            weight: FontWeight.w600,
+                          ),
+                        ],
+                      ),
+                    ),
+                    const Spacer(),
+                    pText(
+                      stamp(e['created_at'] ?? e['due_date']),
+                      size: 11,
+                      color: muted,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                if (isMeeting) ...[
+                  Row(
+                    children: [
+                      Expanded(
+                        child: pText(
+                          e['summary']?.toString().isNotEmpty == true
+                              ? e['summary'].toString()
+                              : '已归档本次会谈，点击查看 AI 总结、原音与文档',
+                          size: 14,
+                          height: 1.6,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      pStateBadge(e['status']),
+                      if (clientDoc != null)
+                        pBadge('建议书 V${clientDoc['version']}'),
+                      if (advisorDoc != null)
+                        pBadge('复盘 V${advisorDoc['version']}'),
+                    ],
+                  ),
+                ],
+                if (isTask) ...[
+                  pText(
+                    e['content'].toString(),
+                    size: 15,
+                    weight: FontWeight.w600,
+                  ),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      const Icon(CupertinoIcons.clock, size: 13, color: muted),
+                      const SizedBox(width: 5),
+                      pText(
+                        '处理日期 ${e['due_date']}${e['due_time'] == null ? '' : ' ${e['due_time'].toString().substring(0, 5)}'}',
+                        size: 12,
+                        color: muted,
+                      ),
+                      const Spacer(),
+                      const Icon(
+                        CupertinoIcons.chevron_right,
+                        size: 15,
+                        color: muted,
+                      ),
+                    ],
+                  ),
+                ],
+                if (isFollowup) ...[
+                  pText(e['body'].toString(), size: 14, height: 1.7),
+                  if (e['next_action']?.toString().isNotEmpty == true)
+                    Container(
+                      margin: const EdgeInsets.only(top: 10),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 9,
+                      ),
+                      decoration: BoxDecoration(
+                        color: cream,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(
+                            CupertinoIcons.arrow_right_circle,
+                            size: 15,
+                            color: gold,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: pText(
+                              '下一步 · ${e['next_action']}${e['due_date'] == null ? '' : ' (${e['due_date']})'}',
+                              size: 12,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  const SizedBox(height: 12),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: OutlinedButton.icon(
+                      onPressed: busy
+                          ? null
+                          : () async {
+                              if (await confirm('删除这条跟进？', '已独立安排的待办保留。')) {
+                                await run(() async {
+                                  await api!.post(
+                                    'v2/followups/${e['id']}/delete',
+                                    {},
+                                  );
+                                  await loadCustomer();
+                                  await refresh();
+                                });
+                              }
+                            },
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xffb5472a),
+                        side: BorderSide(
+                          color: const Color(0xffb5472a).withValues(alpha: .35),
+                        ),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 6,
+                        ),
+                        minimumSize: const Size(0, 32),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                      icon: const Icon(CupertinoIcons.trash, size: 13),
+                      label: const Text('删除', style: TextStyle(fontSize: 12)),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   Widget prototypePrepare() {

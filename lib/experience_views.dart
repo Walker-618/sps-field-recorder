@@ -259,56 +259,181 @@ extension _ExperienceViews on _FieldShellState {
       ),
     ),
   );
-  Widget pAnalysisSections(Map analysis) {
+  Widget pSummaryOutline(
+    Map s,
+    Map slots,
+    Map client,
+    Map advisor,
+    Map analysis,
+  ) {
     final sections = analysis['sections'] as Map? ?? {};
+    List<String> takeTexts(String key, {int limit = 3}) =>
+        (sections[key] as List? ?? [])
+            .map((e) => (e as Map?)?['text']?.toString().trim() ?? '')
+            .where((t) => t.isNotEmpty)
+            .take(limit)
+            .toList();
+
+    // 1. 本次沟通摘要
+    final summaryText = (s['summary']?.toString().trim().isNotEmpty == true)
+        ? s['summary'].toString().trim()
+        : takeTexts('purpose', limit: 2).join('\n');
+
+    // 2. 客户情况与核心诉求
+    final profileLines = <String>[];
+    for (final k in ['家庭结构', '职业背景', '核心目标', '资金安排', '时间窗口']) {
+      final v = slots[k]?.toString().trim() ?? '';
+      if (v.isNotEmpty && v != '待确认' && v != '待核实') {
+        profileLines.add('$k：$v');
+      }
+    }
+    if (profileLines.isEmpty) {
+      profileLines.addAll(takeTexts('facts', limit: 2));
+      profileLines.addAll(takeTexts('needs', limit: 2));
+    }
+
+    // 3. 关键结论与客户关切
+    final conclusionLines = <String>[];
+    for (final item in (client['priorities'] as List? ?? []).take(3)) {
+      final t = item['title']?.toString().trim() ?? '';
+      final d = item['detail']?.toString().trim() ?? '';
+      if (t.isNotEmpty || d.isNotEmpty) {
+        conclusionLines.add(t.isNotEmpty && d.isNotEmpty ? '$t：$d' : '$t$d');
+      }
+    }
+    if (conclusionLines.isEmpty) {
+      conclusionLines.addAll(takeTexts('questions', limit: 2));
+      conclusionLines.addAll(takeTexts('options', limit: 2));
+    }
+
+    // 4. 销售行动提醒
+    final reminderLines = <String>[];
+    final verdict = advisor['director_verdict'] as Map?;
+    if (verdict?['headline']?.toString().trim().isNotEmpty == true) {
+      reminderLines.add('核心定调：${verdict!['headline']}');
+    }
+    final actions = slots['__client_actions']?.toString().trim() ?? '';
+    if (actions.isNotEmpty) {
+      reminderLines.add(actions);
+    } else {
+      reminderLines.addAll(takeTexts('actions', limit: 3));
+    }
+    final risks = takeTexts('risks', limit: 2);
+    if (risks.isNotEmpty) {
+      reminderLines.add('风险与核实：${risks.join('；')}');
+    }
+
+    // 5. 顾问复盘提示
+    final reviewLines = <String>[];
+    for (final item in (advisor['coaching_keep'] as List? ?? []).take(2)) {
+      final t = item['title']?.toString().trim() ?? '';
+      final d = item['detail']?.toString().trim() ?? '';
+      if (t.isNotEmpty) reviewLines.add('亮点 · $t${d.isNotEmpty ? '：$d' : ''}');
+    }
+    for (final item in (advisor['coaching_improve'] as List? ?? []).take(2)) {
+      final t = item['title']?.toString().trim() ?? '';
+      final d = item['detail']?.toString().trim() ?? '';
+      if (t.isNotEmpty) reviewLines.add('待补 · $t${d.isNotEmpty ? '：$d' : ''}');
+    }
+    if (reviewLines.isEmpty) {
+      reviewLines.addAll(takeTexts('review', limit: 3));
+    }
+    if (reviewLines.isEmpty &&
+        slots['__advisor_notes']?.toString().trim().isNotEmpty == true) {
+      reviewLines.add(slots['__advisor_notes'].toString().trim());
+    }
+
+    final blocks = [
+      (
+        '01',
+        '核心摘要',
+        summaryText.isEmpty ? '原音已归档，整理完成后将自动展示本次沟通核心摘要。' : summaryText,
+        gold,
+      ),
+      (
+        '02',
+        '客户情况与核心诉求',
+        profileLines.isEmpty ? '暂无明确客户画像与条件记录，可结合原音补充。' : profileLines.join('\n'),
+        const Color(0xff2c5d8a),
+      ),
+      (
+        '03',
+        '关键结论与共识',
+        conclusionLines.isEmpty ? '本次沟通关键结论待核对。' : conclusionLines.join('\n'),
+        const Color(0xff227965),
+      ),
+      (
+        '04',
+        '销售行动提醒',
+        reminderLines.isEmpty ? '下一步动作与待核实事项暂未生成。' : reminderLines.join('\n'),
+        const Color(0xffc96b28),
+      ),
+      (
+        '05',
+        '顾问复盘提示',
+        reviewLines.isEmpty ? '复盘提示暂未生成，可结合原音核对沟通亮点与待补问题。' : reviewLines.join('\n'),
+        const Color(0xff6b5b95),
+      ),
+    ];
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        for (final entry in const {
-          'purpose': '本次主题与目标',
-          'facts': '已知情况与条件',
-          'needs': '需求与优先级',
-          'questions': '客户问题与回应',
-          'options': '可选方向与取舍',
-          'risks': '限制、风险与待核实',
-          'actions': '下一步行动',
-          'review': '顾问复盘与改进',
-        }.entries)
+        for (final b in blocks)
           Container(
             margin: const EdgeInsets.only(top: 14),
             padding: const EdgeInsets.all(18),
             decoration: BoxDecoration(
               color: Colors.white,
               borderRadius: BorderRadius.circular(20),
+              border: Border(left: BorderSide(color: b.$4, width: 3.5)),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                pText(entry.value, size: 17, weight: FontWeight.w700),
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: b.$4.withValues(alpha: .12),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: pText(
+                        b.$1,
+                        size: 11,
+                        color: b.$4,
+                        weight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(width: 9),
+                    Expanded(
+                      child: pText(b.$2, size: 16, weight: FontWeight.w700),
+                    ),
+                  ],
+                ),
                 const SizedBox(height: 10),
-                if ((sections[entry.key] as List? ?? []).isEmpty)
-                  pText('本次尚无足够依据，待补充确认。', size: 13, color: muted),
-                for (final item in sections[entry.key] as List? ?? []) ...[
-                  pText(item['text'].toString(), size: 14, height: 1.9),
-                  const SizedBox(height: 5),
-                  Wrap(
-                    spacing: 8,
-                    children: [
-                      for (final i in item['source_indices'] as List? ?? [])
-                        TextButton(
-                          onPressed: () {
-                            change(() => sessionTab = 2);
-                          },
-                          child: Text(
-                            '原文第${(i as num).toInt() + 1}段',
-                            style: const TextStyle(fontSize: 11),
-                          ),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                ],
+                pText(b.$3, size: 14, height: 1.8),
               ],
+            ),
+          ),
+        if (s['status'] != 'ready')
+          Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                onPressed: busy
+                    ? null
+                    : () => run(() async {
+                        await api!.analyze(sessionId!);
+                        await openSession(sessionId!);
+                      }),
+                child: const Text('重新整理 / 刷新状态'),
+              ),
             ),
           ),
       ],

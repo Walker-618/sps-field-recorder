@@ -257,11 +257,11 @@ extension _PrototypeViews on _FieldShellState {
                     borderRadius: BorderRadius.circular(18),
                     child: InkWell(
                       key: ValueKey(
-                        'nav-${['customers', 'home', 'reports'][i]}',
+                        'nav-${['home', 'reports', 'customers'][i]}',
                       ),
                       onTap: busy
                           ? null
-                          : () => navigate(['customers', 'home', 'reports'][i]),
+                          : () => navigate(['home', 'reports', 'customers'][i]),
                       borderRadius: BorderRadius.circular(18),
                       child: Padding(
                         padding: const EdgeInsets.symmetric(vertical: 9),
@@ -270,16 +270,16 @@ extension _PrototypeViews on _FieldShellState {
                           children: [
                             Icon(
                               [
-                                CupertinoIcons.person_2,
                                 CupertinoIcons.house,
                                 CupertinoIcons.chat_bubble_text,
+                                CupertinoIcons.person_2,
                               ][i],
                               size: 22,
                               color: tab == i ? gold : muted,
                             ),
                             const SizedBox(height: 4),
                             pText(
-                              ['客户', '工作台', '会谈'][i],
+                              ['工作台', '会谈', '客户'][i],
                               size: 11,
                               color: tab == i ? gold : muted,
                               weight: tab == i
@@ -419,11 +419,11 @@ extension _PrototypeViews on _FieldShellState {
         tasksDone ? '完成的安排会留在这里，可以重新调整时间。' : '客户里的明确安排，会显示在这里。',
       ),
     for (final task in todayTasks) prototypeTaskCard(task, 'home'),
-    if (clip != null)
+    if (!recording && clip != null)
       Padding(
         padding: const EdgeInsets.only(top: 14),
         child: pPill(
-          recording ? '会谈录音中 · ${time(seconds)}' : '有一段录音待上传',
+          '有一段录音待上传',
           icon: CupertinoIcons.mic,
           onTap: () => navigate('record'),
           selected: true,
@@ -501,12 +501,26 @@ extension _PrototypeViews on _FieldShellState {
           ),
           const SizedBox(width: 10),
           Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
             children: [
               pText(
-                task['due_time']?.toString().substring(0, 5) ?? '',
-                size: 10,
-                color: muted,
+                task['due_date']?.toString() == today
+                    ? '今天'
+                    : pDay(task['due_date']),
+                size: 11,
+                weight: FontWeight.w600,
+                color: (task['due_date']?.toString() ?? '').compareTo(today) < 0 &&
+                        task['status'] != 'done'
+                    ? const Color(0xffb5472a)
+                    : gold,
               ),
+              if (task['due_time']?.toString().isNotEmpty == true)
+                pText(
+                  task['due_time']!.toString().substring(0, 5),
+                  size: 10,
+                  color: muted,
+                ),
+              const SizedBox(height: 4),
               InkWell(
                 onTap: busy
                     ? null

@@ -47,36 +47,6 @@ extension _PrototypeSession on _FieldShellState {
     if (mounted) change(() => message = '原音文本已复制。');
   }
 
-  Widget pEvidence(dynamic value) {
-    final text = value?.toString().trim() ?? '';
-    if (text.isEmpty) return const SizedBox.shrink();
-    final match = RegExp(r'(\d{1,2}):([0-5]\d)').firstMatch(text);
-    final at = match == null
-        ? null
-        : int.parse(match[1]!) * 60 + int.parse(match[2]!);
-    final max = sessionData?['duration_seconds'] as num?;
-    if (at == null || max == null || at > max) {
-      return Padding(
-        padding: const EdgeInsets.only(top: 8),
-        child: pText(text, size: 11, color: muted),
-      );
-    }
-    return Align(
-      alignment: Alignment.centerLeft,
-      child: TextButton(
-        onPressed: recording ? null : () => audioController.seek(at.toDouble()),
-        style: TextButton.styleFrom(
-          padding: EdgeInsets.zero,
-          minimumSize: const Size(0, 36),
-        ),
-        child: Text(
-          '对应沟通片段 · ${time(at)}',
-          style: const TextStyle(fontSize: 11),
-        ),
-      ),
-    );
-  }
-
   Widget prototypeSession() {
     final s = sessionData!, slots = s['slots_jsonb'] as Map? ?? {};
     final blocks = slots['__report_blocks'] as Map? ?? {},
@@ -151,7 +121,7 @@ extension _PrototypeSession on _FieldShellState {
           ],
         ),
       pTabs(
-        ['AI详情', 'AI文档', '原音文本'],
+        ['AI总结', 'AI文档', '原音文本'],
         sessionTab,
         (i) => change(() => sessionTab = i),
         strip: true,
@@ -202,125 +172,8 @@ extension _PrototypeSession on _FieldShellState {
           ),
         ]),
       ],
-      if (sessionTab == 0 && analysis.isNotEmpty) pAnalysisSections(analysis),
-      if (sessionTab == 0 && analysis.isEmpty) ...[
-        if (s['status'] == 'ready')
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton.icon(
-              onPressed: busy
-                  ? null
-                  : () => run(() async {
-                      await api!.analyze(sessionId!);
-                      await openSession(sessionId!);
-                    }),
-              icon: const Icon(CupertinoIcons.arrow_2_circlepath, size: 16),
-              label: const Text('按新大纲更新分析'),
-            ),
-          ),
-        const SizedBox(height: 22),
-        pText('沟通主题总结', size: 19, weight: FontWeight.w700),
-        const SizedBox(height: 10),
-        pText(s['summary']?.toString() ?? '原音已保存，正在整理。', size: 13, height: 2),
-        if (s['status'] != 'ready')
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton(
-              onPressed: busy
-                  ? null
-                  : () => run(() async {
-                      await api!.analyze(sessionId!);
-                      await openSession(sessionId!);
-                    }),
-              child: const Text('重新整理 / 查看进度'),
-            ),
-          ),
-        if (s['status'] == 'ready') ...[
-          const SizedBox(height: 26),
-          pText('这次沟通的亮点', size: 19, weight: FontWeight.w700),
-          const SizedBox(height: 12),
-          if ((client['priorities'] as List? ?? []).isEmpty)
-            pBox([pText('尚无结构化亮点，请结合原音核对。', size: 13, color: muted)]),
-          for (final item in client['priorities'] as List? ?? [])
-            pBox([
-              pText(
-                [
-                  item['title'],
-                  item['detail'],
-                ].where((x) => x?.toString().isNotEmpty == true).join('\n'),
-                size: 13,
-                height: 2,
-              ),
-              pEvidence(item['record']),
-            ], margin: const EdgeInsets.only(bottom: 10)),
-          const SizedBox(height: 18),
-          pText('销售顾问复盘', size: 19, weight: FontWeight.w700),
-          const SizedBox(height: 7),
-          pText('基于本次会谈内容 · 顾问可核对', size: 11, color: muted),
-          for (final entry in {
-            'coaching_keep': '做得好的一面',
-            'coaching_improve': '待改进的一面',
-            'follow_questions': '下次应该谈什么',
-          }.entries)
-            Container(
-              padding: const EdgeInsets.symmetric(vertical: 18),
-              decoration: const BoxDecoration(
-                border: Border(bottom: BorderSide(color: rule)),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  pText(entry.value, weight: FontWeight.w600),
-                  const SizedBox(height: 9),
-                  if ((advisor[entry.key] as List? ?? []).isEmpty)
-                    pText(
-                      '尚无此部分内容，请结合原音核对。',
-                      size: 13,
-                      color: muted,
-                      height: 2,
-                    ),
-                  for (final item in advisor[entry.key] as List? ?? []) ...[
-                    pText(
-                      [item['title'], item['detail'] ?? item['words']]
-                          .where((x) => x?.toString().isNotEmpty == true)
-                          .join('\n'),
-                      size: 13,
-                      height: 2,
-                    ),
-                    pEvidence(item['record']),
-                  ],
-                  if (entry.key == 'follow_questions' &&
-                      (advisor[entry.key] as List? ?? []).isEmpty)
-                    pText(
-                      slots['__client_actions']?.toString() ?? '下一步事项待确认。',
-                      size: 13,
-                      height: 2,
-                    ),
-                ],
-              ),
-            ),
-          Container(
-            padding: const EdgeInsets.symmetric(vertical: 18),
-            decoration: const BoxDecoration(
-              border: Border(bottom: BorderSide(color: rule)),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                pText('需要注意什么', weight: FontWeight.w600),
-                const SizedBox(height: 9),
-                pText(
-                  slots['__advisor_notes']?.toString().isNotEmpty == true
-                      ? slots['__advisor_notes'].toString()
-                      : '区分客户口述与已核实资料；条件、时效和费用未确认前，不作保证。',
-                  size: 13,
-                  height: 2,
-                ),
-              ],
-            ),
-          ),
-        ],
-      ],
+      if (sessionTab == 0)
+        pSummaryOutline(s, slots, client, advisor, analysis),
       if (sessionTab == 1 && s['status'] == 'ready') ...orbisDocumentCards(),
       if (sessionTab == 1 && s['status'] != 'ready')
         pEmpty(
