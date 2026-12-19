@@ -40,7 +40,8 @@ final class SPSNativeBridge: NSObject, FlutterPlugin, QLPreviewControllerDataSou
   func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     switch call.method {
     case "openURL":
-      guard let raw = call.arguments as? String, let url = URL(string: raw), url.scheme == "https" || url.scheme == "http", url.user == nil, url.password == nil else { result(false); return }
+      guard let raw = call.arguments as? String, let url = URL(string: raw), let scheme = url.scheme, ["https", "http", "tel"].contains(scheme), url.user == nil, url.password == nil else { result(false); return }
+      if scheme == "tel", raw.range(of: "^tel:\\+?[0-9]{5,20}$", options: .regularExpression) == nil { result(false); return }
       DispatchQueue.main.async { UIApplication.shared.open(url, options: [:]) { result($0) } }
     case "audioLoad":
       guard let path = call.arguments as? String else { result(false); return }

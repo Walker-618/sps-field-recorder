@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:path_provider/path_provider.dart';
 
 import 'api.dart';
@@ -32,6 +33,8 @@ class MeetingAudioPlayer extends StatefulWidget {
   final FieldApi api;
   final String sessionId, mime;
   final bool recording;
+  final double durationSeconds;
+  final File? localFile;
   final MeetingAudioController? controller;
   const MeetingAudioPlayer({
     super.key,
@@ -39,6 +42,8 @@ class MeetingAudioPlayer extends StatefulWidget {
     required this.sessionId,
     this.mime = 'audio/mp4',
     this.recording = false,
+    this.durationSeconds = 0,
+    this.localFile,
     this.controller,
   });
   static const bridge = MethodChannel('sps/native');
@@ -56,6 +61,8 @@ class MeetingAudioPlayer extends StatefulWidget {
 }
 
 class _MeetingAudioPlayerState extends State<MeetingAudioPlayer> {
+  bool get needsServerPlayback =>
+      widget.localFile != null && widget.mime.contains('webm');
   bool loaded = false, playing = false, loading = false;
   double position = 0, duration = 0;
   String message = '';
@@ -63,6 +70,7 @@ class _MeetingAudioPlayerState extends State<MeetingAudioPlayer> {
   @override
   void initState() {
     super.initState();
+    duration = widget.durationSeconds;
     widget.controller?.attach(this, (v) => action('seek', v));
   }
 
@@ -77,6 +85,10 @@ class _MeetingAudioPlayerState extends State<MeetingAudioPlayer> {
   String time(double v) =>
       '${(v ~/ 60).toString().padLeft(2, '0')}:${(v.toInt() % 60).toString().padLeft(2, '0')}';
   Future<void> action(String name, [double? value]) async {
+    if (needsServerPlayback) {
+      setState(() => message = 'WebM文件上传后可回听。');
+      return;
+    }
     if (widget.recording || MeetingAudioPlayer.microphoneActive) {
       setState(() => message = '请先结束当前录音再回听。');
       return;
@@ -100,13 +112,17 @@ class _MeetingAudioPlayerState extends State<MeetingAudioPlayer> {
             ? 'mp3'
             : widget.mime.contains('wav')
             ? 'wav'
-            : widget.mime.contains('webm')
-            ? 'webm'
+            : widget.mime.contains('aac')
+            ? 'aac'
             : 'm4a';
-        final file = File('${dir.path}/${widget.sessionId}.$ext');
+        final file =
+            widget.localFile ?? File('${dir.path}/${widget.sessionId}.$ext');
         if (!await file.exists()) {
           await file.writeAsBytes(
-            await widget.api.audio(widget.sessionId),
+            await widget.api.audio(
+              widget.sessionId,
+              compatible: widget.mime.contains('webm'),
+            ),
             flush: true,
           );
         }
@@ -129,9 +145,12 @@ class _MeetingAudioPlayerState extends State<MeetingAudioPlayer> {
         position = (value ?? 0).clamp(0, duration);
         await MeetingAudioPlayer.bridge.invokeMethod('audioSeek', position);
       } else {
-        await MeetingAudioPlayer.bridge.invokeMethod(
+        final played = await MeetingAudioPlayer.bridge.invokeMethod<bool>(
           playing ? 'audioPause' : 'audioPlay',
         );
+        if (!playing && played != true) {
+          throw const Failure('录音未能播放，请稍后重试。');
+        }
         playing = !playing;
       }
       ticker ??= Timer.periodic(const Duration(milliseconds: 500), (_) async {
@@ -159,59 +178,121 @@ class _MeetingAudioPlayerState extends State<MeetingAudioPlayer> {
 
   @override
   Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.all(20),
-    margin: const EdgeInsets.symmetric(vertical: 18),
+    padding: const EdgeInsets.all(18),
+    constraints: const BoxConstraints(minHeight: 223),
+    margin: const EdgeInsets.only(top: 12, bottom: 18),
     decoration: BoxDecoration(
       color: Colors.white,
       borderRadius: BorderRadius.circular(22),
     ),
     child: Column(
+      mainAxisSize: MainAxisSize.min,
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
         Row(
           children: [
-            const Expanded(
-              child: Text(
-                '本次会谈原音',
-                style: TextStyle(fontWeight: FontWeight.w600),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    '本次会谈原音',
+                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    needsServerPlayback
+                        ? '此格式上传后可回听'
+                        : '${time(duration)} · 原始会谈录音',
+                    style: const TextStyle(
+                      fontSize: 11,
+                      color: Color(0xff63738a),
+                    ),
+                  ),
+                ],
               ),
             ),
-            IconButton.filled(
-              onPressed: loading || widget.recording
-                  ? null
-                  : () => action('play'),
-              icon: loading
-                  ? const SizedBox(
-                      width: 20,
-                      height: 20,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : Icon(playing ? Icons.pause : Icons.play_arrow),
+            SizedBox(
+              width: 49,
+              height: 49,
+              child: IconButton.filled(
+                onPressed: loading || widget.recording || needsServerPlayback
+                    ? null
+                    : () => action('play'),
+                icon: loading
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : Icon(
+                        playing
+                            ? CupertinoIcons.pause
+                            : CupertinoIcons.play_arrow,
+                        size: 25,
+                      ),
+              ),
             ),
           ],
         ),
-        Slider(
-          value: position.clamp(0, duration),
-          max: duration > 0 ? duration : 1,
-          onChanged: loaded ? (v) => action('seek', v) : null,
+        const SizedBox(height: 12),
+        SizedBox(
+          height: 35,
+          child: SliderTheme(
+            data: SliderTheme.of(context).copyWith(
+              trackHeight: 4,
+              activeTrackColor: const Color(0xff4968ba),
+              inactiveTrackColor: const Color(0xffd2d6dd),
+              thumbColor: const Color(0xff4968ba),
+              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
+            ),
+            child: Slider(
+              padding: EdgeInsets.zero,
+              value: position.clamp(0, duration),
+              max: duration > 0 ? duration : 1,
+              onChanged:
+                  duration > 0 && !widget.recording && !needsServerPlayback
+                  ? (v) => action('seek', v)
+                  : null,
+            ),
+          ),
         ),
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [Text(time(position)), Text(time(duration))],
+          children: [
+            Text(
+              time(position),
+              style: const TextStyle(fontSize: 12, color: Color(0xff63738a)),
+            ),
+            Text(
+              time(duration),
+              style: const TextStyle(fontSize: 12, color: Color(0xff63738a)),
+            ),
+          ],
         ),
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             TextButton(
-              onPressed: loaded ? () => action('seek', position - 15) : null,
-              child: const Text('−15秒'),
+              onPressed:
+                  duration > 0 && !widget.recording && !needsServerPlayback
+                  ? () => action('seek', position - 15)
+                  : null,
+              child: const Text('−15秒', style: TextStyle(fontSize: 12)),
             ),
             TextButton(
-              onPressed: loaded ? () => action('seek', 0) : null,
-              child: const Text('从头回放'),
+              onPressed:
+                  duration > 0 && !widget.recording && !needsServerPlayback
+                  ? () => action('seek', 0)
+                  : null,
+              child: const Text('从头回放', style: TextStyle(fontSize: 12)),
             ),
             TextButton(
-              onPressed: loaded ? () => action('seek', position + 15) : null,
-              child: const Text('+15秒'),
+              onPressed:
+                  duration > 0 && !widget.recording && !needsServerPlayback
+                  ? () => action('seek', position + 15)
+                  : null,
+              child: const Text('+15秒', style: TextStyle(fontSize: 12)),
             ),
           ],
         ),

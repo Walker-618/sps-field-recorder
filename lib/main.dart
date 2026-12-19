@@ -15,15 +15,27 @@ import 'followup_page.dart';
 import 'local_state.dart';
 import 'audio_player.dart';
 import 'report_editor.dart';
+import 'caf_compact.dart';
 
 import 'package:flutter/services.dart';
+import 'package:cupertino_ui/cupertino_ui.dart'
+    show CupertinoIcons, GlobalCupertinoLocalizations;
+import 'package:flutter_localizations/flutter_localizations.dart'
+    show GlobalWidgetsLocalizations;
 
 part 'orbis_views.dart';
+part 'prototype_views.dart';
+part 'prototype_customer.dart';
+part 'prototype_account.dart';
+part 'prototype_session.dart';
+part 'prototype_recording.dart';
 
-const navy = Color(0xff24384e),
-    gold = Color(0xff4a68bb),
-    cream = Color(0xfff2f5fb),
-    muted = Color(0xff71819a);
+const navy = Color(0xff24344b),
+    gold = Color(0xff4968ba),
+    cream = Color(0xfff3f6fa),
+    muted = Color(0xff63738a),
+    raised = Color(0xffe8eef8),
+    rule = Color(0xffdce4ef);
 const customerFields = <String, String>{
   'phone': '联系电话',
   'wechat': '微信',
@@ -46,22 +58,49 @@ class FieldApp extends StatelessWidget {
   Widget build(BuildContext context) => MaterialApp(
     debugShowCheckedModeBanner: false,
     title: 'Orbis',
+    locale: const Locale('zh', 'CN'),
+    supportedLocales: const [Locale('zh', 'CN'), Locale('en')],
+    localizationsDelegates: const [
+      GlobalMaterialLocalizations.delegate,
+      GlobalWidgetsLocalizations.delegate,
+      GlobalCupertinoLocalizations.delegate,
+    ],
     theme: ThemeData(
       useMaterial3: true,
-      colorScheme: ColorScheme.fromSeed(
-        seedColor: navy,
-        primary: navy,
+      fontFamily: '.SF Pro Text',
+      fontFamilyFallback: const ['PingFang SC', 'Noto Sans SC'],
+      colorScheme: const ColorScheme.light(
+        primary: gold,
         secondary: gold,
+        surface: Colors.white,
+        onSurface: navy,
+        onPrimary: Colors.white,
+        primaryContainer: raised,
+        onPrimaryContainer: navy,
+        secondaryContainer: raised,
+        onSecondaryContainer: navy,
+        outline: rule,
       ),
       scaffoldBackgroundColor: cream,
+      dialogTheme: DialogThemeData(
+        backgroundColor: cream,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      ),
+      bottomSheetTheme: const BottomSheetThemeData(
+        backgroundColor: cream,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
+        ),
+      ),
       appBarTheme: const AppBarTheme(
         backgroundColor: cream,
         surfaceTintColor: Colors.transparent,
         centerTitle: true,
         titleTextStyle: TextStyle(
           color: navy,
-          fontSize: 15,
+          fontSize: 12,
           fontWeight: FontWeight.w500,
+          fontFamily: '.SF Pro Text',
         ),
       ),
       cardTheme: CardThemeData(
@@ -75,16 +114,25 @@ class FieldApp extends StatelessWidget {
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: Colors.white,
+        hintStyle: const TextStyle(fontSize: 14, color: muted),
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(11),
-          borderSide: const BorderSide(color: Color(0xffe7ebed)),
+          borderRadius: BorderRadius.circular(16),
+          borderSide: const BorderSide(color: rule),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(16),
+          borderSide: const BorderSide(color: rule),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(16),
+          borderSide: const BorderSide(color: gold),
         ),
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
           minimumSize: const Size.fromHeight(48),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(11),
+            borderRadius: BorderRadius.circular(18),
           ),
         ),
       ),
@@ -130,6 +178,8 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
   DateTimeRange? meetingRange;
   bool tasksDone = false, meetingFromCustomer = false;
   int sessionTab = 0;
+  int openTaskCount = 0;
+  Timer? searchDelay;
   bool customerMore = false, meetingMore = false;
   Timer? sessionPoll;
   void change(VoidCallback fn) => setState(fn);
@@ -151,6 +201,9 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
   File? clip;
   int size = 0, seconds = 0;
   bool recording = false, paused = false, stopping = false;
+  List<int> clipMarks = [];
+  double recordLevel = 0;
+  StreamSubscription<Amplitude>? recordAmplitudes;
   AudioRecorder? recorder;
   StreamSubscription<RecordState>? recordStates;
   Timer? ticker;
@@ -176,9 +229,11 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     ticker?.cancel();
     sessionPoll?.cancel();
+    searchDelay?.cancel();
     customerSearch.dispose();
     meetingSearch.dispose();
     recordStates?.cancel();
+    recordAmplitudes?.cancel();
     recorder?.dispose();
     client.close();
     for (final c in [host, account, password, salutation, summary, actions]) {
@@ -209,6 +264,7 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
             'mode': clipMode,
             'consent': consent,
             'seconds': seconds,
+            'marks': clipMarks,
           };
     final data = jsonEncode(workspace), savedScope = scope;
     final next = saves.catchError((_) {}).then((_) async {
@@ -228,6 +284,7 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
     clipId = null;
     size = 0;
     seconds = 0;
+    clipMarks = [];
     consent = false;
     final f = await LocalState.workspaceFile(scope);
     if (await f.exists()) {
@@ -246,6 +303,7 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
       clipMode = saved['mode'] as String;
       consent = saved['consent'] == true;
       seconds = (saved['seconds'] as int?) ?? 0;
+      clipMarks = (saved['marks'] as List? ?? []).whereType<int>().toList();
       size = await clip!.length();
       message = '发现未上传录音，请核对客户归属后上传。';
     } else {
@@ -329,6 +387,9 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
       'status': tasksDone ? 'done' : 'open',
       if (!tasksDone) 'day': today,
     });
+    openTaskCount = tasksDone
+        ? (await api!.rows('v2/tasks', {'status': 'open', 'day': today})).length
+        : todayTasks.length;
     await orbisLoadCustomers();
     await orbisLoadMeetings();
   }
@@ -393,117 +454,151 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
       false;
   Future<String?> chooseCustomer(String action) async {
     final alias = TextEditingController();
+    final searchController = TextEditingController();
     String query = '';
     String? picked;
-    final result = await showModalBottomSheet<String>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (ctx) => StatefulBuilder(
-        builder: (c, update) => Padding(
-          padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(c).bottom),
-          child: SizedBox(
-            height: MediaQuery.sizeOf(c).height * .83,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(22, 22, 22, 12),
-                  child: Text(
-                    '选择${action == 'meeting' ? '会谈' : '跟进'}客户',
-                    style: const TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
+    final result = await Navigator.push<String>(
+      context,
+      MaterialPageRoute(
+        builder: (ctx) => StatefulBuilder(
+          builder: (c, update) => Scaffold(
+            appBar: AppBar(
+              toolbarHeight: 64,
+              centerTitle: true,
+              title: Text(
+                action == 'meeting' ? '开始会谈' : '客户跟进',
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontFamily: '.SF Pro Text',
                 ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 22),
-                  child: TextField(
-                    decoration: const InputDecoration(
-                      labelText: '搜索客户代称',
-                      prefixIcon: Icon(Icons.search),
-                    ),
-                    onChanged: (v) => update(() {
-                      query = v;
+              ),
+              leading: IconButton(
+                tooltip: '返回',
+                icon: const Icon(CupertinoIcons.chevron_left, size: 18),
+                onPressed: () => Navigator.pop(ctx),
+              ),
+            ),
+            body: SafeArea(
+              top: false,
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(21, 8, 21, 28),
+                children: [
+                  pTitle('选择客户'),
+                  const SizedBox(height: 12),
+                  pText(
+                    action == 'meeting' ? '确认本次会谈归属' : '确认本次跟进归属',
+                    size: 13,
+                    color: muted,
+                  ),
+                  const SizedBox(height: 24),
+                  pSearch(
+                    searchController,
+                    '搜索客户',
+                    () async => update(() {
+                      query = searchController.text;
                       picked = null;
                     }),
                   ),
-                ),
-                Expanded(
-                  child: ListView(
-                    children: [
-                      for (final entry in people.entries.where(
-                        (e) => e.value.contains(query),
-                      ))
-                        ListTile(
-                          title: Text(entry.value),
-                          leading: CircleAvatar(
-                            backgroundColor: const Color(0xffe7edef),
-                            child: Text(entry.value.characters.first),
-                          ),
-                          trailing: Icon(
-                            picked == entry.key
-                                ? Icons.radio_button_checked
-                                : Icons.radio_button_off,
-                          ),
-                          onTap: () => update(() => picked = entry.key),
+                  const SizedBox(height: 16),
+                  for (final entry in people.entries.where(
+                    (e) => e.value.contains(query),
+                  ))
+                    InkWell(
+                      onTap: () => update(() => picked = entry.key),
+                      borderRadius: BorderRadius.circular(18),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(vertical: 18),
+                        decoration: const BoxDecoration(
+                          border: Border(bottom: BorderSide(color: rule)),
                         ),
-                    ],
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 22),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: alias,
-                          maxLength: 24,
-                          decoration: const InputDecoration(labelText: '新客户代称'),
+                        child: Row(
+                          children: [
+                            pAvatar(entry.value),
+                            const SizedBox(width: 13),
+                            Expanded(
+                              child: pText(
+                                entry.value,
+                                size: 17,
+                                weight: FontWeight.w600,
+                              ),
+                            ),
+                            Icon(
+                              picked == entry.key
+                                  ? CupertinoIcons.check_mark_circled_solid
+                                  : CupertinoIcons.circle,
+                              size: 23,
+                              color: picked == entry.key ? gold : rule,
+                            ),
+                          ],
                         ),
                       ),
-                      const SizedBox(width: 8),
-                      TextButton(
-                        onPressed: () async {
-                          if (alias.text.trim().isEmpty) return;
-                          try {
-                            final id = await api!.create(alias.text.trim());
-                            if (!ctx.mounted) return;
-                            setState(() => people[id] = alias.text.trim());
-                            update(() {
-                              picked = id;
-                              query = '';
-                            });
-                          } catch (_) {
-                            if (ctx.mounted) {
-                              ScaffoldMessenger.of(ctx).showSnackBar(
-                                const SnackBar(content: Text('建档未完成，请稍后重试。')),
-                              );
-                            }
-                          }
-                        },
-                        child: const Text('建档'),
-                      ),
-                    ],
+                    ),
+                  const SizedBox(height: 24),
+                  OutlinedButton.icon(
+                    icon: const Icon(CupertinoIcons.plus, size: 17),
+                    label: const Text('新建客户'),
+                    onPressed: () async {
+                      final name = await showDialog<String>(
+                        context: ctx,
+                        builder: (dialog) => AlertDialog(
+                          title: const Text('新建客户'),
+                          content: TextField(
+                            controller: alias,
+                            autofocus: true,
+                            maxLength: 24,
+                            decoration: const InputDecoration(
+                              labelText: '新客户代称',
+                            ),
+                          ),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.pop(dialog),
+                              child: const Text('取消'),
+                            ),
+                            TextButton(
+                              onPressed: () =>
+                                  Navigator.pop(dialog, alias.text.trim()),
+                              child: const Text('建档'),
+                            ),
+                          ],
+                        ),
+                      );
+                      if (name == null || name.isEmpty) return;
+                      try {
+                        final id = await api!.create(name);
+                        if (!ctx.mounted) return;
+                        setState(() => people[id] = name);
+                        update(() {
+                          picked = id;
+                          query = '';
+                        });
+                      } catch (_) {
+                        if (ctx.mounted) {
+                          ScaffoldMessenger.of(ctx).showSnackBar(
+                            const SnackBar(content: Text('建档未完成，请稍后重试。')),
+                          );
+                        }
+                      }
+                    },
                   ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(22, 8, 22, 22),
-                  child: FilledButton(
+                  const SizedBox(height: 24),
+                  FilledButton(
                     onPressed: picked == null
                         ? null
                         : () => Navigator.pop(ctx, picked),
-                    child: Text(action == 'meeting' ? '进入会谈准备' : '记录这位客户的跟进'),
+                    child: Text(
+                      action == 'meeting' ? '确认客户，进入准备' : '记录这位客户的跟进',
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
       ),
     );
     alias.dispose();
+    searchController.dispose();
     return result;
   }
 
@@ -519,15 +614,21 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
         : await chooseCustomer(action);
     if (customer == null || !mounted) return;
     if (action == 'meeting') {
-      selected = customer;
-      sessions = [];
-      reports = [];
-      followups = [];
-      tasks = [];
-      sessionData = null;
-      sessionId = null;
-      consent = false;
-      navigate('prep');
+      await run(() async {
+        selected = customer;
+        currentCustomer = Map<String, dynamic>.from(
+          await api!.get('v2/customers/$customer') as Map,
+        );
+        people[customer] = currentCustomer['alias'].toString();
+        sessions = [];
+        reports = [];
+        followups = [];
+        tasks = [];
+        sessionData = null;
+        sessionId = null;
+        consent = false;
+        page = 'prep';
+      });
     } else {
       final drafts = workspace['drafts'] as Map;
       final data = Map<String, dynamic>.from(drafts[customer] as Map? ?? {});
@@ -678,6 +779,20 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
     content.dispose();
   }
 
+  RecordConfig captureConfig(bool opus) => RecordConfig(
+    encoder: opus ? AudioEncoder.opus : AudioEncoder.aacLc,
+    bitRate: opus ? 16000 : 24000,
+    sampleRate: opus ? 48000 : 24000,
+    numChannels: 1,
+    audioInterruption: AudioInterruptionMode.pause,
+    iosConfig: IosRecordConfig(
+      categoryOptions: [
+        IosAudioCategoryOption.defaultToSpeaker,
+        IosAudioCategoryOption.allowBluetooth,
+      ],
+    ),
+  );
+
   Future<void> startRecording() async {
     if (selected == null || !consent) throw const Failure('先选择客户并确认录音与存档同意。');
     if (clip != null) throw const Failure('请先处理上一段未上传录音。');
@@ -687,6 +802,7 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
     clipCustomer = selected;
     clipId = const Uuid().v4();
     clipMode = 'onsite';
+    clipMarks = [];
     final opus = await mic.isEncoderSupported(AudioEncoder.opus);
     clip = File(
       '${(await draftDir()).path}/$clipCustomer.$clipId.onsite.${opus ? 'caf' : 'm4a'}',
@@ -710,33 +826,46 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
           recording = false;
           MeetingAudioPlayer.microphoneActive = false;
           paused = false;
+          seconds = watch.elapsed.inSeconds;
           message = '录音已结束或中断，请核对已保存文件。';
         });
-        unawaited(saveWorkspace());
+        unawaited(controlRecording(saveInterruptedRecording));
       }
     });
     MeetingAudioPlayer.microphoneActive = true;
     try {
-      await mic.start(
-        RecordConfig(
-          encoder: opus ? AudioEncoder.opus : AudioEncoder.aacLc,
-          bitRate: opus ? 16000 : 24000,
-          sampleRate: opus ? 48000 : 24000,
-          numChannels: 1,
-          audioInterruption: AudioInterruptionMode.pause,
-          iosConfig: IosRecordConfig(
-            categoryOptions: [
-              IosAudioCategoryOption.defaultToSpeaker,
-              IosAudioCategoryOption.allowBluetooth,
-            ],
-          ),
-        ),
-        path: clip!.path,
-      );
+      try {
+        await mic.start(captureConfig(opus), path: clip!.path);
+      } catch (_) {
+        if (!opus) rethrow;
+        await mic.cancel();
+        if (await clip!.exists()) await clip!.delete();
+        clip = File(
+          '${(await draftDir()).path}/$clipCustomer.$clipId.onsite.m4a',
+        );
+        await saveWorkspace();
+        await mic.start(captureConfig(false), path: clip!.path);
+      }
     } catch (_) {
       MeetingAudioPlayer.microphoneActive = false;
+      await mic.cancel();
+      if (clip != null && await clip!.exists()) await clip!.delete();
+      clip = null;
+      clipCustomer = null;
+      clipId = null;
+      clipMarks = [];
+      await saveWorkspace();
       rethrow;
     }
+    recordAmplitudes ??= mic
+        .onAmplitudeChanged(const Duration(milliseconds: 160))
+        .listen((value) {
+          if (mounted && recording && !paused) {
+            setState(
+              () => recordLevel = ((value.current + 60) / 60).clamp(0.0, 1.0),
+            );
+          }
+        }, onError: (Object _) {});
     recording = true;
     paused = false;
     seconds = 0;
@@ -766,7 +895,7 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
       if (mounted) {
         setState(() {
           paused = isPaused;
-          if (!live) {
+          if (!live && !isPaused) {
             recording = false;
             MeetingAudioPlayer.microphoneActive = false;
             watch.stop();
@@ -775,8 +904,16 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
           }
           seconds = watch.elapsed.inSeconds;
         });
+        if (!live && !isPaused) await saveInterruptedRecording();
       }
     }
+  }
+
+  Future<void> saveInterruptedRecording() async {
+    await recordAmplitudes?.cancel();
+    recordAmplitudes = null;
+    if (clip != null && await clip!.exists()) size = await clip!.length();
+    await saveWorkspace();
   }
 
   // 录音结束/暂停不等待网络请求完成，保证任何页面都能及时控制麦克风。
@@ -808,6 +945,17 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
     stopping = true;
     try {
       await recorder!.stop();
+      recording = false;
+      MeetingAudioPlayer.microphoneActive = false;
+      paused = false;
+      ticker?.cancel();
+      watch.stop();
+      await recordAmplitudes?.cancel();
+      recordAmplitudes = null;
+      if (clip!.path.endsWith('.caf')) await compactCaf(clip!);
+      size = await clip!.length();
+      seconds = watch.elapsed.inSeconds;
+      await saveWorkspace();
     } finally {
       stopping = false;
       recording = false;
@@ -816,9 +964,6 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
       ticker?.cancel();
       watch.stop();
     }
-    size = await clip!.length();
-    seconds = watch.elapsed.inSeconds;
-    await saveWorkspace();
   }
 
   Future<void> importAudio() async {
@@ -826,7 +971,7 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
     if (clip != null) throw const Failure('先处理已有录音草稿。');
     const group = XTypeGroup(
       label: '音频',
-      extensions: ['wav', 'mp3', 'aac', 'm4a', 'webm'],
+      extensions: ['wav', 'mp3', 'aac', 'm4a', 'webm', 'caf'],
       uniformTypeIdentifiers: ['public.audio'],
       mimeTypes: ['audio/*'],
     );
@@ -839,6 +984,7 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
     clipCustomer = selected;
     clipId = const Uuid().v4();
     clipMode = 'import';
+    clipMarks = [];
     final ext = source.name.split('.').last.toLowerCase();
     clip = File('${(await draftDir()).path}/$clipCustomer.$clipId.import.$ext');
     await source.saveTo(clip!.path);
@@ -853,9 +999,17 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
       throw const Failure('请先结束录音。');
     }
     if (!consent) throw const Failure('请确认录音授权。');
-    final receipt = await api!.archive(clip!, clipCustomer!, clipId!, clipMode);
+    final receipt = await api!.archive(
+      clip!,
+      clipCustomer!,
+      clipId!,
+      clipMode,
+      marks: clipMarks,
+    );
     final id = clipCustomer!;
+    await MeetingAudioPlayer.stop();
     await clip!.delete();
+    clipMarks = [];
     clip = null;
     clipCustomer = null;
     clipId = null;
@@ -870,7 +1024,9 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
   Future<void> discardClip() async {
     if (recording) return;
     if (await confirm('放弃未上传录音？', '确认后删除此手机录音文件，云端已归档内容不受影响。')) {
+      await MeetingAudioPlayer.stop();
       if (clip != null && await clip!.exists()) await clip!.delete();
+      clipMarks = [];
       clip = null;
       clipCustomer = null;
       clipId = null;
@@ -1049,7 +1205,7 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
     onTap: busy ? null : action,
   );
   Widget list(List<Widget> children) => ListView(
-    padding: const EdgeInsets.fromLTRB(22, 12, 22, 28),
+    padding: const EdgeInsets.fromLTRB(21, 0, 21, 22),
     children: children,
   );
   Widget home() => list([
@@ -1626,17 +1782,17 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
     final connected = api != null;
     final content = connected
         ? switch (page) {
-            'home' => orbisHome(),
-            'customers' => orbisCustomers(),
-            'client' => orbisCustomer(),
+            'home' => prototypeHome(),
+            'customers' => prototypeCustomers(),
+            'client' => prototypeCustomer(),
             'task' => orbisTask(),
-            'prep' => prep(),
-            'record' => recorderPage(),
-            'session' => orbisSession(),
-            'reports' => orbisMeetings(),
+            'prep' => prototypePrepare(),
+            'record' => prototypeRecording(),
+            'session' => prototypeSession(),
+            'reports' => prototypeMeetings(),
             'legacy-reports' => reportsPage(),
-            'me' => orbisMine(),
-            _ => orbisHome(),
+            'me' => prototypeAccount(),
+            _ => prototypeHome(),
           }
         : login();
     final tab = page == 'customers'
@@ -1650,26 +1806,20 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
         if (!didPop) orbisBack();
       },
       child: Scaffold(
-        appBar: connected
+        appBar: connected && !['customers', 'reports'].contains(page)
             ? AppBar(
+                toolbarHeight: 64,
+                titleSpacing: 21,
+                centerTitle: page != 'home',
                 title: page == 'home'
-                    ? Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Image.asset(
-                            'assets/orbis.png',
-                            width: 30,
-                            height: 30,
-                          ),
-                          const SizedBox(width: 10),
-                          const Text(
-                            'Orbis',
-                            style: TextStyle(
-                              fontSize: 20,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
+                    ? const Text(
+                        'Orbis',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                          fontFamily: '.SF Pro Text',
+                          color: navy,
+                        ),
                       )
                     : Text(
                         {
@@ -1685,54 +1835,54 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
                             }[page] ??
                             '',
                       ),
+                leadingWidth: 65,
                 leading: ['home', 'customers', 'reports'].contains(page)
                     ? null
-                    : IconButton(
-                        icon: const Icon(Icons.chevron_left),
-                        onPressed: orbisBack,
+                    : Padding(
+                        padding: const EdgeInsets.only(left: 21),
+                        child: Center(
+                          child: pCircle(
+                            CupertinoIcons.chevron_left,
+                            orbisBack,
+                            '返回',
+                          ),
+                        ),
                       ),
                 actions: [
                   if (page == 'home')
-                    IconButton(
-                      tooltip: '员工账号',
-                      icon: const Icon(Icons.person_outline),
-                      onPressed: busy ? null : () => run(orbisOpenMe),
+                    Padding(
+                      padding: const EdgeInsets.only(right: 21),
+                      child: pCircle(
+                        CupertinoIcons.person,
+                        busy ? null : () => run(orbisOpenMe),
+                        '员工账号',
+                      ),
                     ),
                   if (page == 'client')
-                    IconButton(
-                      tooltip: customerPinned ? '取消置顶' : '置顶客户',
-                      icon: Icon(
+                    Padding(
+                      padding: const EdgeInsets.only(right: 21),
+                      child: pCircle(
                         customerPinned
-                            ? Icons.push_pin
-                            : Icons.push_pin_outlined,
+                            ? CupertinoIcons.pin_fill
+                            : CupertinoIcons.pin,
+                        busy
+                            ? null
+                            : () => run(
+                                () => orbisPin(selected!, !customerPinned),
+                              ),
+                        customerPinned ? '取消置顶' : '置顶客户',
                       ),
-                      onPressed: busy
-                          ? null
-                          : () =>
-                                run(() => orbisPin(selected!, !customerPinned)),
                     ),
-                  IconButton(
-                    tooltip: '刷新',
-                    icon: const Icon(Icons.refresh, size: 20),
-                    onPressed: busy
-                        ? null
-                        : () => run(() async {
-                            await refresh();
-                            if (['client', 'reports'].contains(page) &&
-                                selected != null) {
-                              await loadCustomer();
-                            }
-                          }),
-                  ),
                 ],
               )
             : null,
         body: SafeArea(
+          bottom: !['home', 'customers', 'reports'].contains(page),
           child: Column(
             children: [
-              if (connected && recording)
+              if (connected && recording && page != 'record')
                 Material(
-                  color: const Color(0xfffaf5eb),
+                  color: raised,
                   child: InkWell(
                     onTap: () => navigate('record'),
                     child: Padding(
@@ -1790,26 +1940,7 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
         ),
         bottomNavigationBar:
             connected && ['customers', 'home', 'reports'].contains(page)
-            ? NavigationBar(
-                selectedIndex: tab,
-                onDestinationSelected: busy
-                    ? null
-                    : (i) => navigate(['customers', 'home', 'reports'][i]),
-                destinations: const [
-                  NavigationDestination(
-                    icon: Icon(Icons.people_outline),
-                    label: '客户',
-                  ),
-                  NavigationDestination(
-                    icon: Icon(Icons.dashboard_outlined),
-                    label: '工作台',
-                  ),
-                  NavigationDestination(
-                    icon: Icon(Icons.forum_outlined),
-                    label: '会谈',
-                  ),
-                ],
-              )
+            ? prototypeNavigation(tab)
             : null,
       ),
     );

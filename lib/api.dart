@@ -160,8 +160,9 @@ class FieldApi {
     File file,
     String customer,
     String id,
-    String mode,
-  ) async {
+    String mode, {
+    List<int> marks = const [],
+  }) async {
     final request =
         http.MultipartRequest('POST', endpoint('v2/sessions/upload'))
           ..fields.addAll({
@@ -169,6 +170,7 @@ class FieldApi {
             'client_session_id': id,
             'consent': 'true',
             'mode': mode,
+            'manual_marks': jsonEncode(marks),
           })
           ..files.add(await http.MultipartFile.fromPath('audio', file.path));
     final receipt = await send(request);
@@ -235,10 +237,16 @@ class FieldApi {
     return response['text'] as String;
   }
 
-  Future<List<int>> audio(String id) async {
-    final request = http.Request('GET', endpoint('sessions/$id/audio'))
-      ..followRedirects = false
-      ..headers['Authorization'] = 'Bearer $_token';
+  Future<List<int>> audio(String id, {bool compatible = false}) async {
+    final request =
+        http.Request(
+            'GET',
+            endpoint('sessions/$id/audio').replace(
+              queryParameters: compatible ? {'compatible': 'true'} : null,
+            ),
+          )
+          ..followRedirects = false
+          ..headers['Authorization'] = 'Bearer $_token';
     final response = await client
         .send(request)
         .timeout(const Duration(minutes: 2));

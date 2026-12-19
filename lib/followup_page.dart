@@ -138,8 +138,8 @@ class _FollowupPageState extends State<FollowupPage>
     await recorder.start(
       const RecordConfig(
         encoder: AudioEncoder.aacLc,
-        bitRate: 32000,
-        sampleRate: 22050,
+        bitRate: 24000,
+        sampleRate: 24000,
         numChannels: 1,
       ),
       path: path,
@@ -233,135 +233,184 @@ class _FollowupPageState extends State<FollowupPage>
       }
     },
     child: Scaffold(
-      appBar: AppBar(title: const Text('新增跟进')),
-      body: ListView(
-        padding: const EdgeInsets.all(22),
-        children: [
-          Text('记录一次跟进', style: Theme.of(context).textTheme.headlineSmall),
-          const SizedBox(height: 8),
-          Text(widget.customerName),
-          const SizedBox(height: 18),
-          Wrap(
-            spacing: 8,
-            children: [
-              for (final c in ['电话', '面谈', '微信', '其他'])
-                ChoiceChip(
-                  label: Text(c),
-                  selected: channel == c,
-                  onSelected: busy
-                      ? null
-                      : (_) {
-                          channel = c;
-                          changed();
-                        },
+      appBar: AppBar(
+        toolbarHeight: 64,
+        centerTitle: true,
+        title: const Text(
+          '客户跟进',
+          style: TextStyle(fontSize: 12, fontFamily: '.SF Pro Text'),
+        ),
+        leadingWidth: 65,
+        leading: Padding(
+          padding: const EdgeInsets.only(left: 21),
+          child: Center(
+            child: SizedBox(
+              width: 44,
+              height: 44,
+              child: IconButton(
+                tooltip: '返回',
+                onPressed: busy || recording
+                    ? null
+                    : () => Navigator.maybePop(context),
+                icon: const Icon(Icons.arrow_back_ios_new, size: 18),
+                style: IconButton.styleFrom(
+                  side: const BorderSide(color: Color(0xffdce4ef)),
+                  shape: const CircleBorder(),
                 ),
-            ],
-          ),
-          const SizedBox(height: 18),
-          TextField(
-            controller: text,
-            enabled: !busy && !recording,
-            minLines: 5,
-            maxLines: 12,
-            maxLength: 10000,
-            decoration: const InputDecoration(
-              labelText: '跟进内容',
-              hintText: '直接填写，或口述后转为文字。',
+              ),
             ),
           ),
-          if (recording)
-            FilledButton.icon(
-              onPressed: busy ? null : () => run(stopVoice),
-              icon: const Icon(Icons.stop),
-              label: const Text('结束口述并转文字'),
-            )
-          else if (widget.draft['audio_path'] != null) ...[
-            OutlinedButton.icon(
-              onPressed: busy ? null : () => run(transcribe),
-              icon: const Icon(Icons.refresh),
-              label: const Text('重试口述转写'),
+        ),
+      ),
+      body: SafeArea(
+        top: false,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(21, 8, 21, 28),
+          children: [
+            const Text(
+              '记录跟进',
+              style: TextStyle(
+                fontSize: 33,
+                fontWeight: FontWeight.w700,
+                letterSpacing: -1,
+                color: Color(0xff24344b),
+              ),
             ),
-            TextButton(
-              onPressed: busy ? null : () => run(discardVoice),
-              child: const Text('放弃这段口述'),
+            const SizedBox(height: 12),
+            Text(
+              '${widget.customerName} · 保存到客户动态',
+              style: const TextStyle(fontSize: 13, color: Color(0xff63738a)),
             ),
-          ] else
-            OutlinedButton.icon(
-              onPressed: busy ? null : () => run(startVoice),
-              icon: const Icon(Icons.mic_none),
-              label: const Text('语音输入'),
+            const SizedBox(height: 24),
+            const Text(
+              '沟通方式',
+              style: TextStyle(fontSize: 12, color: Color(0xff63738a)),
             ),
-          const SizedBox(height: 14),
-          const Text(
-            '转写后可以修改，确认提交前不会进入正式记录。',
-            style: TextStyle(fontSize: 12, color: Color(0xff687780)),
-          ),
-          const SizedBox(height: 18),
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('下次处理日期（选填）'),
-            subtitle: Text(day ?? '未安排'),
-            trailing: day == null
-                ? const Icon(Icons.calendar_today_outlined)
-                : IconButton(
-                    icon: const Icon(Icons.close),
-                    onPressed: busy
-                        ? null
-                        : () {
-                            day = null;
-                            next.clear();
-                            changed();
-                          },
-                  ),
-            onTap: busy
-                ? null
-                : () async {
-                    final value = await showDatePicker(
-                      context: context,
-                      initialDate: day == null
-                          ? DateTime.parse(widget.today)
-                          : DateTime.parse(day!),
-                      firstDate: DateTime(2020),
-                      lastDate: DateTime(2100),
-                    );
-                    if (value != null) {
-                      day = value.toIso8601String().substring(0, 10);
+            const SizedBox(height: 8),
+            DropdownButtonFormField<String>(
+              initialValue: channel,
+              decoration: const InputDecoration(),
+              items: [
+                for (final c in ['电话', '面谈', '微信', '其他'])
+                  DropdownMenuItem(value: c, child: Text(c)),
+              ],
+              onChanged: busy || recording
+                  ? null
+                  : (v) {
+                      channel = v!;
                       changed();
-                    }
-                  },
-          ),
-          if (day != null)
+                    },
+            ),
+            const SizedBox(height: 18),
+            const Text(
+              '沟通内容',
+              style: TextStyle(fontSize: 12, color: Color(0xff63738a)),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: text,
+              enabled: !busy && !recording,
+              minLines: 5,
+              maxLines: 12,
+              maxLength: 10000,
+              decoration: const InputDecoration(hintText: '这次聊了什么？客户最关心什么？'),
+            ),
+            if (recording)
+              FilledButton.icon(
+                onPressed: busy ? null : () => run(stopVoice),
+                icon: const Icon(Icons.stop),
+                label: const Text('结束口述并转文字'),
+              )
+            else if (widget.draft['audio_path'] != null) ...[
+              OutlinedButton.icon(
+                onPressed: busy ? null : () => run(transcribe),
+                icon: const Icon(Icons.refresh),
+                label: const Text('重试口述转写'),
+              ),
+              TextButton(
+                onPressed: busy ? null : () => run(discardVoice),
+                child: const Text('放弃这段口述'),
+              ),
+            ] else
+              OutlinedButton.icon(
+                onPressed: busy ? null : () => run(startVoice),
+                icon: const Icon(Icons.mic_none),
+                label: const Text('语音输入'),
+              ),
+            const SizedBox(height: 14),
+            const Text(
+              '转写后可以修改，确认提交前不会进入正式记录。',
+              style: TextStyle(fontSize: 12, color: Color(0xff687780)),
+            ),
+            const SizedBox(height: 18),
+            const Text(
+              '下一步处理事项（可选）',
+              style: TextStyle(fontSize: 12, color: Color(0xff63738a)),
+            ),
+            const SizedBox(height: 8),
             TextField(
               controller: next,
               enabled: !busy,
               maxLength: 120,
-              decoration: const InputDecoration(
-                labelText: '计划处理事项',
-                hintText: '例如：电话确认资料清单',
-              ),
+              decoration: const InputDecoration(hintText: '例如：核对入学时间窗口'),
             ),
-          if (error.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 16),
-              child: Text(
-                error,
-                style: const TextStyle(color: Color(0xffa33b35)),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text(
+                '处理日期（与事项一起填写）',
+                style: TextStyle(fontSize: 12, color: Color(0xff63738a)),
               ),
+              subtitle: Text(day ?? '未安排'),
+              trailing: day == null
+                  ? const Icon(Icons.calendar_today_outlined)
+                  : IconButton(
+                      icon: const Icon(Icons.close),
+                      onPressed: busy
+                          ? null
+                          : () {
+                              day = null;
+                              changed();
+                            },
+                    ),
+              onTap: busy
+                  ? null
+                  : () async {
+                      final value = await showDatePicker(
+                        context: context,
+                        initialDate: day == null
+                            ? DateTime.parse(widget.today)
+                            : DateTime.parse(day!),
+                        firstDate: DateTime(2020),
+                        lastDate: DateTime(2100),
+                      );
+                      if (value != null) {
+                        day = value.toIso8601String().substring(0, 10);
+                        changed();
+                      }
+                    },
             ),
-          if (busy) const LinearProgressIndicator(),
-          const SizedBox(height: 18),
-          FilledButton(
-            onPressed: busy || recording || text.text.trim().isEmpty
-                ? null
-                : () => run(submit),
-            child: const Text('提交跟进记录'),
-          ),
-          const SizedBox(height: 14),
-          const Text(
-            '只记录文字不会加入今日待处理；具体事项与日期形成客户计划。',
-            style: TextStyle(fontSize: 11, color: Color(0xff687780)),
-          ),
-        ],
+            const Text(
+              '仅明确安排日期与事项，才会进入对应日期的待处理。',
+              style: TextStyle(fontSize: 11, color: Color(0xff63738a)),
+            ),
+            if (error.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 16),
+                child: Text(
+                  error,
+                  style: const TextStyle(color: Color(0xffa33b35)),
+                ),
+              ),
+            if (busy) const LinearProgressIndicator(),
+            const SizedBox(height: 18),
+            FilledButton(
+              onPressed: busy || recording || text.text.trim().isEmpty
+                  ? null
+                  : () => run(submit),
+              child: const Text('提交跟进记录'),
+            ),
+          ],
+        ),
       ),
     ),
   );

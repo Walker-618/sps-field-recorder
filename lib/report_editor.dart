@@ -10,9 +10,9 @@ import 'package:uuid/uuid.dart';
 import 'api.dart';
 import 'local_state.dart';
 
-const _blue = Color(0xff4a68bb),
-    _ink = Color(0xff24384e),
-    _paper = Color(0xfff2f5fb);
+const _blue = Color(0xff4968ba),
+    _ink = Color(0xff24344b),
+    _paper = Color(0xfff3f6fa);
 
 /// 编辑器只改当前草稿；服务端验证全部9/7页并保存独立不可变版本。
 class ReportEditor extends StatefulWidget {

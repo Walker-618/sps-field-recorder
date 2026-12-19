@@ -68,7 +68,7 @@ void main() {
   Future<void> nav(WidgetTester tester, String label) async {
     await tester.tap(
       find.descendant(
-        of: find.byType(NavigationBar),
+        of: find.byKey(const ValueKey('orbis-navigation')),
         matching: find.text(label),
       ),
     );
@@ -78,34 +78,42 @@ void main() {
   testWidgets('工作台仅待处理和开始会谈，三栏顺序与选客约束正确', (tester) async {
     await tester.pumpWidget(FieldApp(autoRestore: false, initialApi: fake()));
     await tester.pumpAndSettle();
+    final navigation = find.byKey(const ValueKey('orbis-navigation'));
     expect(
-      tester
-          .widgetList<NavigationDestination>(find.byType(NavigationDestination))
-          .map((v) => v.label),
-      ['客户', '工作台', '会谈'],
+      find.descendant(of: navigation, matching: find.text('客户')),
+      findsOneWidget,
     );
     expect(
-      tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
-      1,
+      tester.getCenter(find.byKey(const ValueKey('nav-customers'))).dx,
+      lessThan(tester.getCenter(find.byKey(const ValueKey('nav-home'))).dx),
     );
-    expect(find.text('今天暂无待处理'), findsOneWidget);
+    expect(
+      tester.getCenter(find.byKey(const ValueKey('nav-home'))).dx,
+      lessThan(tester.getCenter(find.byKey(const ValueKey('nav-reports'))).dx),
+    );
+    expect(find.text('安排都处理好了'), findsOneWidget);
     expect(find.text('记录跟进'), findsNothing);
+    await tester.scrollUntilVisible(
+      find.text('开始会谈'),
+      150,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.tap(find.text('开始会谈'));
     await tester.pumpAndSettle();
-    expect(find.text('选择会谈客户'), findsOneWidget);
+    expect(find.text('选择客户'), findsOneWidget);
     expect(
       tester
-          .widget<FilledButton>(find.widgetWithText(FilledButton, '进入会谈准备'))
+          .widget<FilledButton>(find.widgetWithText(FilledButton, '确认客户，进入准备'))
           .onPressed,
       isNull,
     );
     await tester.tap(find.text('测试乙'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('进入会谈准备'));
+    await tester.tap(find.text('确认客户，进入准备'));
     await tester.pumpAndSettle();
     expect(find.text('测试乙'), findsOneWidget);
-    expect(find.byType(NavigationBar), findsNothing);
-    expect(find.text('已取得录音与存档同意'), findsOneWidget);
+    expect(find.byKey(const ValueKey('orbis-navigation')), findsNothing);
+    expect(find.text('已取得本次录音与存档同意'), findsOneWidget);
   });
   testWidgets('客户内跟进直接带当前客户且空白草稿不串客', (tester) async {
     await tester.pumpWidget(FieldApp(autoRestore: false, initialApi: fake()));
@@ -113,15 +121,20 @@ void main() {
     await nav(tester, '客户');
     await tester.tap(find.text('测试甲'));
     await tester.pumpAndSettle();
-    expect(find.byType(NavigationBar), findsNothing);
+    expect(find.byKey(const ValueKey('orbis-navigation')), findsNothing);
+    await tester.scrollUntilVisible(
+      find.text('记录跟进'),
+      150,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.tap(find.text('记录跟进'));
     await tester.pumpAndSettle();
     expect(find.text('选择跟进客户'), findsNothing);
-    expect(find.text('新增跟进'), findsOneWidget);
-    expect(find.text('测试甲'), findsOneWidget);
+    expect(find.text('客户跟进'), findsOneWidget);
+    expect(find.text('测试甲 · 保存到客户动态'), findsOneWidget);
     expect(
       tester
-          .widget<TextField>(find.widgetWithText(TextField, '跟进内容'))
+          .widget<TextField>(find.widgetWithText(TextField, '这次聊了什么？客户最关心什么？'))
           .controller!
           .text,
       isEmpty,
@@ -136,12 +149,17 @@ void main() {
     await tester.tap(find.byTooltip('置顶客户'));
     await tester.pumpAndSettle();
     expect(find.byTooltip('取消置顶'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('开始会谈'),
+      150,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.tap(find.text('开始会谈'));
     await tester.pumpAndSettle();
     expect(find.text('测试甲'), findsOneWidget);
-    expect(find.text('选择会谈客户'), findsNothing);
+    expect(find.text('选择客户'), findsNothing);
     expect(find.text('更换客户'), findsNothing);
-    expect(find.byType(NavigationBar), findsNothing);
+    expect(find.byKey(const ValueKey('orbis-navigation')), findsNothing);
   });
   testWidgets('工作台事项显示真实来源，进入不自动完成', (tester) async {
     await tester.pumpWidget(
@@ -169,6 +187,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('上次沟通约好今天核对'), findsOneWidget);
     expect(find.text('标记已完成'), findsOneWidget);
-    expect(find.byType(NavigationBar), findsNothing);
+    expect(find.byKey(const ValueKey('orbis-navigation')), findsNothing);
   });
 }

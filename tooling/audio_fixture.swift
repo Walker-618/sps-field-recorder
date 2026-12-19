@@ -3,6 +3,14 @@ import AVFoundation
 import Foundation
 
 let folder = URL(fileURLWithPath: CommandLine.arguments.dropFirst().first ?? "audio-fixtures", isDirectory: true)
+if CommandLine.arguments.dropFirst().first == "--inspect" {
+  let url = URL(fileURLWithPath: CommandLine.arguments[2])
+  let file = try AVAudioFile(forReading: url)
+  let seconds = Double(file.length) / file.fileFormat.sampleRate
+  guard seconds > 5 && seconds < 7 else { fatalError("Compacted CAF duration invalid") }
+  print("Apple successfully read compacted synthesized CAF, seconds=\(seconds)")
+  exit(0)
+}
 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 for (name, codec, bitrate, rate) in [("apple-opus.caf", kAudioFormatOpus, 16000, 48000.0), ("apple-aac.m4a", kAudioFormatMPEG4AAC, 24000, 24000.0)] {
   fputs("Encoding native fixture \(name), rate=\(rate), bitrate=\(bitrate)\n", stderr)
