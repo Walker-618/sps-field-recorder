@@ -719,89 +719,7 @@ extension _PrototypeViews on _FieldShellState {
     ),
     const SizedBox(height: 12),
     if (customerRows.isEmpty) pEmpty('没有匹配的客户', '调整筛选条件，或新建一位客户。'),
-    for (final c in customerRows)
-      Container(
-        margin: const EdgeInsets.only(bottom: 14),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(22),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              pAvatar(c['alias'].toString()),
-              const SizedBox(width: 13),
-              Expanded(
-                child: InkWell(
-                  onTap: busy
-                      ? null
-                      : () => run(() => openCustomer(c['id'].toString())),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      pText(
-                        c['alias'].toString(),
-                        size: 19,
-                        weight: FontWeight.w700,
-                      ),
-                      const SizedBox(height: 2),
-                      pText(
-                        (c['tags'] as List? ?? []).join(' · '),
-                        size: 12,
-                        color: muted,
-                      ),
-                      const SizedBox(height: 7),
-                      pBadge(c['stage']?.toString() ?? '初次接触'),
-                      const SizedBox(height: 10),
-                      Container(
-                        decoration: const BoxDecoration(
-                          border: Border(top: BorderSide(color: rule)),
-                        ),
-                        padding: const EdgeInsets.only(top: 10),
-                        child: pText(
-                          '下一步 · ${c['next_action'] ?? '尚待安排'}',
-                          size: 12,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      pText(
-                        '最近跟进 ${c['last_followup_at'] == null ? '尚无记录' : pDay(c['last_followup_at'], at: true)}${c['grade'] == 'focus' ? ' · ★ 重点' : ''}',
-                        size: 10,
-                        color: muted,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(width: 4),
-              SizedBox(
-                width: 30,
-                child: IconButton(
-                  padding: EdgeInsets.zero,
-                  tooltip: c['pinned_at'] == null ? '置顶客户' : '取消置顶',
-                  onPressed: busy
-                      ? null
-                      : () => run(
-                          () => orbisPin(
-                            c['id'].toString(),
-                            c['pinned_at'] == null,
-                          ),
-                        ),
-                  icon: Icon(
-                    c['pinned_at'] == null
-                        ? CupertinoIcons.pin
-                        : CupertinoIcons.pin_fill,
-                    size: 20,
-                    color: c['pinned_at'] == null ? muted : gold,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
+    for (final c in customerRows) pCustomerCard(c),
     if (customerMore)
       TextButton(
         onPressed: busy
@@ -880,51 +798,7 @@ extension _PrototypeViews on _FieldShellState {
     ),
     const SizedBox(height: 20),
     if (meetingRows.isEmpty) pEmpty('还没有会谈记录', '从工作台或客户档案开始一次会谈。'),
-    for (final s in meetingRows)
-      InkWell(
-        onTap: busy ? null : () => run(() => openSession(s['id'].toString())),
-        child: Container(
-          decoration: const BoxDecoration(
-            border: Border(bottom: BorderSide(color: rule)),
-          ),
-          padding: const EdgeInsets.symmetric(vertical: 18),
-          child: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    pText(s['alias'].toString(), weight: FontWeight.w600),
-                    const SizedBox(height: 5),
-                    pText(
-                      '${stamp(s['created_at'])}${s['duration_seconds'] == null ? '' : ' · ${time((s['duration_seconds'] as num).toInt())}'}',
-                      size: 12,
-                      color: muted,
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      s['summary']?.toString().isNotEmpty == true
-                          ? s['summary'].toString()
-                          : '主要议题待整理',
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        height: 1.6,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 10),
-              pBadge(status(s['status'])),
-              const SizedBox(width: 9),
-              const Icon(CupertinoIcons.plus, size: 15, color: muted),
-            ],
-          ),
-        ),
-      ),
+    for (final s in meetingRows) pMeetingCard(s),
     if (meetingMore)
       TextButton(
         onPressed: busy ? null : () => run(() => orbisLoadMeetings(more: true)),

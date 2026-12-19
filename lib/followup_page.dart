@@ -2,12 +2,13 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:record/record.dart';
 import 'package:uuid/uuid.dart';
 
 import 'api.dart';
+import 'dictation_sheet.dart';
+import 'timed_notice.dart';
 
-/// 草稿由主工作空间按客户保存；选客发生在进入此页之前。
+/// 按客户/账号保存草稿；退出、后台、语音输入与快速返回均保留文本。
 class FollowupPage extends StatefulWidget {
   final FieldApi api;
   final String customerId, customerName, today;
@@ -40,21 +41,28 @@ class _FollowupPageState extends State<FollowupPage>
   );
   late String channel = widget.draft['channel'] as String? ?? '电话';
   late String? day = widget.draft['due_date'] as String?;
-  AudioRecorder? mic;
-  StreamSubscription<RecordState>? states;
-  bool recording = false, busy = false;
-  String error = '';
+  bool busy = false, dirty = false, clearing = false, submitted = false;
+  String error = '', draftStatus = '';
+  int revision = 0;
   Timer? saver;
-
+  Future<void> writes = Future.value();
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    dirty =
+        text.text.isNotEmpty ||
+        next.text.isNotEmpty ||
+        day != null ||
+        widget.draft['audio_path'] != null;
+    draftStatus = dirty ? '已恢复上次草稿' : '';
     text.addListener(changed);
     next.addListener(changed);
   }
 
   void changed() {
+    if (clearing || submitted) return;
+    revision++;
     widget.draft.addAll({
       'body': text.text,
       'next_action': next.text,
@@ -62,35 +70,40 @@ class _FollowupPageState extends State<FollowupPage>
       'due_date': day,
     });
     widget.draft.remove('request_id');
+    dirty = true;
+    draftStatus = '正在存入草稿…';
     saver?.cancel();
     saver = Timer(
       const Duration(milliseconds: 250),
       () => unawaited(saveSafely()),
     );
-    setState(() {});
+    if (mounted) setState(() {});
   }
 
   Future<void> saveSafely() async {
+    final version = revision;
+    final operation = writes.catchError((_) {}).then((_) => widget.saveDraft());
+    writes = operation;
     try {
-      await widget.saveDraft();
+      await operation;
+      if (mounted && version == revision && !submitted) {
+        setState(() => draftStatus = dirty ? '草稿已自动保存' : '');
+      }
     } catch (_) {
-      if (mounted) setState(() => error = '本机草稿保存未完成，请检查存储空间。');
+      if (mounted) {
+        setState(() {
+          error = '本机草稿保存未完成，请检查存储空间。';
+          draftStatus = '草稿保存失败';
+        });
+      }
     }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && recording) {
-      unawaited(checkRecording());
-    }
-  }
-
-  Future<void> checkRecording() async {
-    if (mic != null && !await mic!.isRecording() && mounted) {
-      setState(() {
-        recording = false;
-        error = '口述已中断，可重试转写已保存草稿。';
-      });
+    if (state != AppLifecycleState.resumed) {
+      saver?.cancel();
+      unawaited(saveSafely());
     }
   }
 
@@ -98,8 +111,6 @@ class _FollowupPageState extends State<FollowupPage>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     saver?.cancel();
-    states?.cancel();
-    mic?.dispose();
     text.dispose();
     next.dispose();
     super.dispose();
@@ -116,69 +127,18 @@ class _FollowupPageState extends State<FollowupPage>
     } on Failure catch (e) {
       if (mounted) setState(() => error = e.message);
     } catch (_) {
-      if (mounted) setState(() => error = '操作未完成，草稿已保留，请检查网络或麦克风后重试。');
+      if (mounted) setState(() => error = '操作未完成，草稿保留，请稍后重试。');
     } finally {
       if (mounted) setState(() => busy = false);
     }
   }
 
-  Future<void> startVoice() async {
-    if (widget.meetingActive) throw const Failure('会谈录音仍在进行，请先结束会谈或直接填写文字。');
-    final old = widget.draft['audio_path'] as String?;
-    if (old != null && await File(old).exists()) {
-      throw const Failure('已有口述草稿，请先重试转写或明确放弃该口述。');
-    }
-    final recorder = mic ??= AudioRecorder();
-    if (!await recorder.hasPermission()) {
-      throw const Failure('请在系统设置中允许麦克风，或直接输入文字。');
-    }
-    final dir = await widget.draftDirectory();
-    final path =
-        '${dir.path}/dictation-${widget.customerId}-${const Uuid().v4()}.m4a';
-    await recorder.start(
-      const RecordConfig(
-        encoder: AudioEncoder.aacLc,
-        bitRate: 24000,
-        sampleRate: 24000,
-        numChannels: 1,
-      ),
-      path: path,
-    );
-    widget.draft['audio_path'] = path;
-    await widget.saveDraft();
-    states ??= recorder.onStateChanged().listen((state) {
-      if (mounted && recording && state != RecordState.record) {
-        setState(() => error = '口述已暂停或中断，请结束后核对并转写。');
-      }
-    });
-    setState(() => recording = true);
-  }
-
-  Future<void> stopVoice() async {
-    await mic!.stop();
-    recording = false;
-    await transcribe();
-  }
-
-  Future<void> transcribe() async {
-    final path = widget.draft['audio_path'] as String?;
-    if (path == null) return;
-    final file = File(path);
-    if (!await file.exists()) throw const Failure('口述草稿文件不存在，请重新口述或直接输入文字。');
-    final result = await widget.api.dictate(file, widget.customerId);
-    text.text = text.text.trim().isEmpty ? result : '${text.text}\n$result';
-    widget.draft['source'] = 'voice';
-    widget.draft.remove('audio_path');
-    await widget.saveDraft();
-    await file.delete();
-  }
-
-  Future<void> discardVoice() async {
+  Future<void> clearDraft() async {
     final yes = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
-        title: const Text('放弃这段未转写口述？'),
-        content: const Text('已输入的文字会保留。'),
+        title: const Text('清空本客户的未提交草稿？'),
+        content: const Text('正式跟进记录不受影响。'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(c, false),
@@ -186,26 +146,73 @@ class _FollowupPageState extends State<FollowupPage>
           ),
           TextButton(
             onPressed: () => Navigator.pop(c, true),
-            child: const Text('放弃口述'),
+            child: const Text('清空草稿'),
           ),
         ],
       ),
     );
-    if (yes != true) return;
-    final path = widget.draft.remove('audio_path') as String?;
-    if (path != null && await File(path).exists()) await File(path).delete();
+    if (yes != true || !mounted) return;
+    saver?.cancel();
+    await writes.catchError((_) {});
+    final path = widget.draft['audio_path'] as String?;
+    clearing = true;
+    text.clear();
+    next.clear();
+    channel = '电话';
+    day = null;
+    widget.draft.clear();
+    dirty = false;
+    revision++;
+    clearing = false;
     await widget.saveDraft();
+    if (path != null && await File(path).exists()) await File(path).delete();
+    if (mounted) {
+      setState(() {
+        draftStatus = '';
+        error = '';
+      });
+    }
+  }
+
+  Future<void> recoverVoice() async {
+    final path = widget.draft['audio_path'] as String?;
+    if (path == null) return;
+    final file = File(path);
+    if (!await file.exists()) throw const Failure('旧口述文件不存在，请清空该草稿后重试。');
+    final value = await widget.api.dictate(file, widget.customerId);
+    text.text = text.text.isEmpty ? value : '${text.text}\n$value';
+    widget.draft.remove('audio_path');
+    widget.draft['source'] = 'voice';
+    await saveSafely();
+    await file.delete();
+  }
+
+  Future<void> voice(
+    TextEditingController target,
+    String title,
+    int maxLength,
+  ) async {
+    await showDictationSheet(
+      context,
+      target,
+      title: title,
+      meetingActive: widget.meetingActive,
+      maxLength: maxLength,
+      onVoice: () => widget.draft['source'] = 'voice',
+    );
+    await saveSafely();
   }
 
   Future<void> submit() async {
-    if (text.text.trim().isEmpty) throw const Failure('先填写或转写跟进内容。');
-    if ((day != null) != next.text.trim().isNotEmpty) {
-      throw const Failure('下次日期和处理事项需一起填写，或都留空。');
+    if (text.text.trim().isEmpty) throw const Failure('请填写沟通内容。');
+    if (day != null && next.text.trim().isEmpty) {
+      throw const Failure('请选择日期对应的下一步事项，或清除日期。');
     }
     if (widget.draft['audio_path'] != null) {
-      throw const Failure('请先转写或明确放弃未处理的口述草稿，再提交文字。');
+      throw const Failure('旧版口述草稿尚未转写，请先恢复或清空草稿。');
     }
     saver?.cancel();
+    await writes.catchError((_) {});
     widget.draft['request_id'] ??= const Uuid().v4();
     await widget.saveDraft();
     await widget.api.saveFollowup(widget.customerId, {
@@ -215,155 +222,149 @@ class _FollowupPageState extends State<FollowupPage>
       'due_date': day,
       'next_action': next.text.trim(),
     }, widget.draft['request_id'] as String);
+    submitted = true;
     widget.draft.clear();
     await widget.saveDraft();
     if (mounted) Navigator.pop(context, true);
   }
 
+  Widget inputCard(
+    TextEditingController controller,
+    String title,
+    int maxLength, {
+    bool large = false,
+  }) => Container(
+    decoration: BoxDecoration(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(20),
+    ),
+    padding: const EdgeInsets.all(16),
+    child: Column(
+      children: [
+        TextField(
+          key: ValueKey(title),
+          controller: controller,
+          enabled: !busy,
+          minLines: large ? 5 : 2,
+          maxLines: large ? 12 : 5,
+          maxLength: maxLength,
+          decoration: const InputDecoration(
+            border: InputBorder.none,
+            enabledBorder: InputBorder.none,
+            focusedBorder: InputBorder.none,
+            disabledBorder: InputBorder.none,
+            filled: true,
+            fillColor: Colors.white,
+          ),
+        ),
+        Align(
+          alignment: controller.text.isEmpty
+              ? Alignment.center
+              : Alignment.centerRight,
+          child: TextButton.icon(
+            onPressed: busy ? null : () => voice(controller, title, maxLength),
+            icon: const Icon(Icons.mic_none_rounded),
+            label: Text(controller.text.isEmpty ? '点击语音输入' : '继续语音输入'),
+          ),
+        ),
+      ],
+    ),
+  );
   @override
   Widget build(BuildContext context) => PopScope(
-    canPop: !recording && !busy,
+    canPop: !busy,
     onPopInvokedWithResult: (didPop, result) {
-      if (didPop) {
+      if (didPop && !submitted) {
+        saver?.cancel();
         unawaited(saveSafely());
-      }
-      if (!didPop && mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('请先结束口述并等待当前操作完成。')));
       }
     },
     child: Scaffold(
+      backgroundColor: const Color(0xfff3f6fa),
       appBar: AppBar(
-        toolbarHeight: 64,
+        title: const Text('客户跟进'),
         centerTitle: true,
-        title: const Text(
-          '客户跟进',
-          style: TextStyle(fontSize: 12, fontFamily: '.SF Pro Text'),
-        ),
-        leadingWidth: 65,
-        leading: Padding(
-          padding: const EdgeInsets.only(left: 21),
-          child: Center(
-            child: SizedBox(
-              width: 44,
-              height: 44,
-              child: IconButton(
-                tooltip: '返回',
-                onPressed: busy || recording
-                    ? null
-                    : () => Navigator.maybePop(context),
-                icon: const Icon(Icons.arrow_back_ios_new, size: 18),
-                style: IconButton.styleFrom(
-                  side: const BorderSide(color: Color(0xffdce4ef)),
-                  shape: const CircleBorder(),
-                ),
-              ),
+        actions: [
+          if (dirty)
+            IconButton(
+              tooltip: '清空草稿',
+              onPressed: busy ? null : () => run(clearDraft),
+              icon: const Icon(Icons.delete_outline),
             ),
-          ),
-        ),
+        ],
       ),
       body: SafeArea(
         top: false,
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(21, 8, 21, 28),
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
           children: [
-            const Text(
-              '记录跟进',
-              style: TextStyle(
-                fontSize: 33,
-                fontWeight: FontWeight.w700,
-                letterSpacing: -1,
-                color: Color(0xff24344b),
-              ),
-            ),
-            const SizedBox(height: 12),
             Text(
-              '${widget.customerName} · 保存到客户动态',
-              style: const TextStyle(fontSize: 13, color: Color(0xff63738a)),
+              widget.customerName,
+              style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 8),
+            const TimedNotice('跟进会自动保存为本机草稿，提交后进入客户动态。'),
+            if (error.isNotEmpty)
+              TimedNotice(error, key: ValueKey(error), error: true),
+            const SizedBox(height: 22),
+            const Text('沟通方式', style: TextStyle(fontWeight: FontWeight.w600)),
+            const SizedBox(height: 10),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (final c in ['电话', '面谈', '微信', '其他'])
+                    Padding(
+                      padding: const EdgeInsets.only(right: 10),
+                      child: ChoiceChip(
+                        label: Text(c),
+                        side: const BorderSide(color: Color(0xffdce4ef)),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        backgroundColor: Colors.white,
+                        selected: channel == c,
+                        onSelected: busy
+                            ? null
+                            : (_) {
+                                channel = c;
+                                changed();
+                              },
+                      ),
+                    ),
+                ],
+              ),
             ),
             const SizedBox(height: 24),
-            const Text(
-              '沟通方式',
-              style: TextStyle(fontSize: 12, color: Color(0xff63738a)),
-            ),
-            const SizedBox(height: 8),
-            DropdownButtonFormField<String>(
-              initialValue: channel,
-              decoration: const InputDecoration(),
-              items: [
-                for (final c in ['电话', '面谈', '微信', '其他'])
-                  DropdownMenuItem(value: c, child: Text(c)),
-              ],
-              onChanged: busy || recording
-                  ? null
-                  : (v) {
-                      channel = v!;
-                      changed();
-                    },
-            ),
-            const SizedBox(height: 18),
-            const Text(
-              '沟通内容',
-              style: TextStyle(fontSize: 12, color: Color(0xff63738a)),
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: text,
-              enabled: !busy && !recording,
-              minLines: 5,
-              maxLines: 12,
-              maxLength: 10000,
-              decoration: const InputDecoration(hintText: '这次聊了什么？客户最关心什么？'),
-            ),
-            if (recording)
-              FilledButton.icon(
-                onPressed: busy ? null : () => run(stopVoice),
-                icon: const Icon(Icons.stop),
-                label: const Text('结束口述并转文字'),
-              )
-            else if (widget.draft['audio_path'] != null) ...[
+            const Text('沟通内容', style: TextStyle(fontWeight: FontWeight.w600)),
+            const SizedBox(height: 10),
+            inputCard(text, '沟通内容', 10000, large: true),
+            if (widget.draft['audio_path'] != null)
               OutlinedButton.icon(
-                onPressed: busy ? null : () => run(transcribe),
-                icon: const Icon(Icons.refresh),
-                label: const Text('重试口述转写'),
+                onPressed: busy ? null : () => run(recoverVoice),
+                icon: const Icon(Icons.restore),
+                label: const Text('恢复旧版未转写口述'),
               ),
-              TextButton(
-                onPressed: busy ? null : () => run(discardVoice),
-                child: const Text('放弃这段口述'),
-              ),
-            ] else
-              OutlinedButton.icon(
-                onPressed: busy ? null : () => run(startVoice),
-                icon: const Icon(Icons.mic_none),
-                label: const Text('语音输入'),
-              ),
-            const SizedBox(height: 14),
-            const Text(
-              '转写后可以修改，确认提交前不会进入正式记录。',
-              style: TextStyle(fontSize: 12, color: Color(0xff687780)),
-            ),
-            const SizedBox(height: 18),
+            const SizedBox(height: 24),
             const Text(
               '下一步处理事项（可选）',
-              style: TextStyle(fontSize: 12, color: Color(0xff63738a)),
+              style: TextStyle(fontWeight: FontWeight.w600),
             ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: next,
-              enabled: !busy,
-              maxLength: 120,
-              decoration: const InputDecoration(hintText: '例如：核对入学时间窗口'),
-            ),
+            const SizedBox(height: 10),
+            inputCard(next, '下一步处理事项', 120),
+            const SizedBox(height: 12),
             ListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text(
-                '处理日期（与事项一起填写）',
-                style: TextStyle(fontSize: 12, color: Color(0xff63738a)),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(18),
               ),
-              subtitle: Text(day ?? '未安排'),
+              tileColor: Colors.white,
+              leading: const Icon(Icons.calendar_today_outlined),
+              title: Text(day ?? '添加处理日期（可选）'),
+              subtitle: const Text('填写事项和日期后，才会生成待办'),
               trailing: day == null
-                  ? const Icon(Icons.calendar_today_outlined)
+                  ? null
                   : IconButton(
+                      tooltip: '清除日期',
                       icon: const Icon(Icons.close),
                       onPressed: busy
                           ? null
@@ -377,39 +378,72 @@ class _FollowupPageState extends State<FollowupPage>
                   : () async {
                       final value = await showDatePicker(
                         context: context,
-                        initialDate: day == null
-                            ? DateTime.parse(widget.today)
-                            : DateTime.parse(day!),
+                        initialDate:
+                            DateTime.tryParse(day ?? '') ??
+                            DateTime.parse(widget.today),
                         firstDate: DateTime(2020),
                         lastDate: DateTime(2100),
                       );
-                      if (value != null) {
+                      if (value != null && mounted) {
                         day = value.toIso8601String().substring(0, 10);
                         changed();
                       }
                     },
             ),
-            const Text(
-              '仅明确安排日期与事项，才会进入对应日期的待处理。',
-              style: TextStyle(fontSize: 11, color: Color(0xff63738a)),
-            ),
-            if (error.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 16),
-                child: Text(
-                  error,
-                  style: const TextStyle(color: Color(0xffa33b35)),
-                ),
-              ),
-            if (busy) const LinearProgressIndicator(),
-            const SizedBox(height: 18),
-            FilledButton(
-              onPressed: busy || recording || text.text.trim().isEmpty
-                  ? null
-                  : () => run(submit),
-              child: const Text('提交跟进记录'),
-            ),
           ],
+        ),
+      ),
+      bottomNavigationBar: Padding(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.viewInsetsOf(context).bottom,
+        ),
+        child: SafeArea(
+          top: false,
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
+            decoration: const BoxDecoration(
+              color: Colors.white,
+              border: Border(top: BorderSide(color: Color(0xffdce4ef))),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: SizedBox(
+                    height: 50,
+                    child: FilledButton(
+                      onPressed: busy || text.text.trim().isEmpty
+                          ? null
+                          : () => run(submit),
+                      child: Text(busy ? '提交中…' : '提交跟进记录'),
+                    ),
+                  ),
+                ),
+                if (dirty) ...[
+                  const SizedBox(width: 12),
+                  SizedBox(
+                    width: 110,
+                    child: TextButton(
+                      onPressed: busy ? null : saveSafely,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Text('存入草稿', style: TextStyle(fontSize: 12)),
+                          Text(
+                            draftStatus,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              fontSize: 10,
+                              color: Color(0xff63738a),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
         ),
       ),
     ),

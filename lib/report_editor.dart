@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
 import 'api.dart';
+import 'timed_notice.dart';
 import 'local_state.dart';
 
 const _blue = Color(0xff4968ba),
@@ -566,7 +567,11 @@ class _ReportEditorState extends State<ReportEditor> {
                   ? const CircularProgressIndicator()
                   : Padding(
                       padding: const EdgeInsets.all(24),
-                      child: Text(error),
+                      child: TimedNotice(
+                        error,
+                        key: ValueKey(error),
+                        error: true,
+                      ),
                     ),
             )
           : SafeArea(
@@ -576,9 +581,10 @@ class _ReportEditorState extends State<ReportEditor> {
                   if (error.isNotEmpty)
                     Padding(
                       padding: const EdgeInsets.all(16),
-                      child: Text(
+                      child: TimedNotice(
                         error,
-                        style: const TextStyle(color: Colors.red),
+                        key: ValueKey(error),
+                        error: true,
                       ),
                     ),
                   Padding(

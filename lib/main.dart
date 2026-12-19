@@ -16,6 +16,8 @@ import 'local_state.dart';
 import 'audio_player.dart';
 import 'report_editor.dart';
 import 'caf_compact.dart';
+import 'timed_notice.dart';
+import 'dictation_sheet.dart';
 
 import 'package:flutter/services.dart';
 import 'package:cupertino_ui/cupertino_ui.dart'
@@ -29,6 +31,7 @@ part 'prototype_customer.dart';
 part 'prototype_account.dart';
 part 'prototype_session.dart';
 part 'prototype_recording.dart';
+part 'experience_views.dart';
 
 const navy = Color(0xff24344b),
     gold = Color(0xff4968ba),
@@ -182,6 +185,7 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
   Timer? searchDelay;
   bool customerMore = false, meetingMore = false;
   Timer? sessionPoll;
+  Timer? customerPoll;
   void change(VoidCallback fn) => setState(fn);
   Map<String, dynamic>? sessionData, taskDetail;
   String? selected, sessionId;
@@ -230,6 +234,7 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
     ticker?.cancel();
     sessionPoll?.cancel();
     searchDelay?.cancel();
+    customerPoll?.cancel();
     customerSearch.dispose();
     meetingSearch.dispose();
     recordStates?.cancel();
@@ -686,6 +691,33 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
     filter = '概览';
     await loadCustomer();
     page = 'client';
+    customerPoll?.cancel();
+    var attempts = 0;
+    customerPoll = Timer.periodic(const Duration(seconds: 4), (_) async {
+      if (!mounted || page != 'client' || selected != id || ++attempts > 15) {
+        customerPoll?.cancel();
+        return;
+      }
+      if (busy) return;
+      try {
+        final data = Map<String, dynamic>.from(
+          await api!.get('v2/customers/$id', {'check_ai': 'false'}) as Map,
+        );
+        if (mounted && selected == id) {
+          setState(() => currentCustomer = data);
+          if ([
+            'ready',
+            'empty',
+            'awaiting_services',
+            'failed',
+          ].contains((data['ai_brief'] as Map?)?['status'])) {
+            customerPoll?.cancel();
+          }
+        }
+      } catch (_) {
+        customerPoll?.cancel();
+      }
+    });
   }
 
   Future<void> addTask() async {
@@ -707,54 +739,101 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
     }
 
     content.addListener(remember);
-    final result = await showDialog<bool>(
+    final result = await showModalBottomSheet<bool>(
       context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
       builder: (c) => StatefulBuilder(
-        builder: (ctx, update) => AlertDialog(
-          title: Text('为${people[selected]}安排待办'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: content,
-                maxLength: 120,
-                decoration: const InputDecoration(labelText: '处理事项'),
+        builder: (ctx, update) => Padding(
+          padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(ctx).bottom),
+          child: SizedBox(
+            height: MediaQuery.sizeOf(ctx).height * .74,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    '为${people[customer]}安排',
+                    style: const TextStyle(
+                      fontSize: 23,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  TextField(
+                    controller: content,
+                    maxLength: 120,
+                    minLines: 3,
+                    maxLines: 5,
+                    onChanged: (_) => update(() {}),
+                    decoration: const InputDecoration(
+                      labelText: '处理事项',
+                      filled: true,
+                      fillColor: Colors.white,
+                    ),
+                  ),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton.icon(
+                      onPressed: () async {
+                        await showDictationSheet(
+                          ctx,
+                          content,
+                          title: '处理事项',
+                          maxLength: 120,
+                          meetingActive: recording,
+                        );
+                        if (ctx.mounted) update(() {});
+                      },
+                      icon: const Icon(CupertinoIcons.mic),
+                      label: const Text('语音输入'),
+                    ),
+                  ),
+                  ListTile(
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    tileColor: Colors.white,
+                    leading: const Icon(CupertinoIcons.calendar),
+                    title: Text(
+                      due == null
+                          ? '选择处理日期'
+                          : due!.toIso8601String().substring(0, 10),
+                    ),
+                    trailing: const Icon(CupertinoIcons.chevron_right),
+                    onTap: () async {
+                      final value = await showDatePicker(
+                        context: ctx,
+                        initialDate: due ?? DateTime.parse(today),
+                        firstDate: DateTime(2020),
+                        lastDate: DateTime(2100),
+                      );
+                      if (value != null && ctx.mounted) {
+                        update(() => due = value);
+                        remember();
+                      }
+                    },
+                  ),
+                  const Spacer(),
+                  SizedBox(
+                    height: 52,
+                    child: FilledButton(
+                      onPressed: content.text.trim().isEmpty || due == null
+                          ? null
+                          : () => Navigator.pop(c, true),
+                      child: const Text('保存安排'),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () => Navigator.pop(c, false),
+                    child: const Text('暂存并关闭'),
+                  ),
+                ],
               ),
-              ListTile(
-                title: Text(
-                  due == null
-                      ? '选择处理日期'
-                      : due!.toIso8601String().substring(0, 10),
-                ),
-                onTap: () async {
-                  final date = await showDatePicker(
-                    context: ctx,
-                    initialDate: DateTime.parse(today),
-                    firstDate: DateTime(2020),
-                    lastDate: DateTime(2100),
-                  );
-                  if (date != null) {
-                    update(() => due = date);
-                    remember();
-                  }
-                },
-              ),
-            ],
+            ),
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(c, false),
-              child: const Text('取消'),
-            ),
-            TextButton(
-              onPressed: () {
-                if (content.text.trim().isNotEmpty && due != null) {
-                  Navigator.pop(c, true);
-                }
-              },
-              child: const Text('保存安排'),
-            ),
-          ],
         ),
       ),
     );
@@ -774,6 +853,7 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
         await saveWorkspace();
         await loadCustomer();
         await refresh();
+        message = '安排已保存。';
       });
     }
     content.dispose();
@@ -1050,13 +1130,19 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
     await orbisLoadDocuments();
     page = 'session';
     sessionPoll?.cancel();
-    if (sessionData!['status'] != 'ready') {
+    if (![
+      'ready',
+      'insufficient',
+      'analysis_failed',
+      'awaiting_services',
+    ].contains(sessionData!['status'])) {
       sessionPoll = Timer.periodic(const Duration(seconds: 5), (_) {
         if (!mounted || page != 'session' || busy || sessionId != id) return;
         unawaited(
           run(() async {
             sessionData = await api!.session(id);
             if (sessionData!['status'] == 'ready' ||
+                sessionData!['status'] == 'insufficient' ||
                 sessionData!['status'] == 'analysis_failed' ||
                 sessionData!['status'] == 'awaiting_services') {
               sessionPoll?.cancel();
@@ -1125,7 +1211,11 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
         'ready': '已整理',
         'analysis_failed': '分析失败，可重试',
         'awaiting_services': '待配置 AI 服务',
-        'processing': '整理中',
+        'processing': '处理中',
+        'transcribing': '语音转写中',
+        'organizing': '对话整理中',
+        'analyzing': 'AI分析中',
+        'insufficient': '信息不足',
       }[s] ??
       '待整理';
   Widget heading(String text, {String? subtitle}) => Padding(
@@ -1863,8 +1953,8 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
                       padding: const EdgeInsets.only(right: 21),
                       child: pCircle(
                         customerPinned
-                            ? CupertinoIcons.pin_fill
-                            : CupertinoIcons.pin,
+                            ? Icons.vertical_align_top_rounded
+                            : Icons.vertical_align_top_rounded,
                         busy
                             ? null
                             : () => run(
@@ -1916,23 +2006,13 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
                 ),
               if (busy) const LinearProgressIndicator(minHeight: 2),
               if (message.isNotEmpty)
-                Container(
-                  width: double.infinity,
-                  color: failed
-                      ? const Color(0xfffaeeeb)
-                      : const Color(0xffedf3f2),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 18,
-                    vertical: 11,
-                  ),
-                  child: Text(
-                    message,
-                    style: TextStyle(
-                      fontSize: 12,
-                      height: 1.6,
-                      color: failed ? const Color(0xff9d3d35) : navy,
-                    ),
-                  ),
+                TimedNotice(
+                  message,
+                  key: ValueKey(message),
+                  error: failed,
+                  onClosed: () {
+                    if (mounted) setState(() => message = '');
+                  },
                 ),
               Expanded(child: content),
             ],
@@ -1941,6 +2021,15 @@ class _FieldShellState extends State<FieldShell> with WidgetsBindingObserver {
         bottomNavigationBar:
             connected && ['customers', 'home', 'reports'].contains(page)
             ? prototypeNavigation(tab)
+            : connected && page == 'client'
+            ? SafeArea(
+                top: false,
+                child: Container(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+                  color: Colors.white,
+                  child: prototypeCustomerActions(),
+                ),
+              )
             : null,
       ),
     );

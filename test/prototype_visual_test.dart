@@ -244,6 +244,11 @@ void main() {
     await tester.tap(find.text('测试甲').first);
     await tester.pumpAndSettle();
     await shot('customer');
+    await tester.tap(find.text('安排'));
+    await tester.pumpAndSettle();
+    await shot('arrangement');
+    await tester.tap(find.text('暂存并关闭'));
+    await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
       find.text('记录跟进'),
       150,
@@ -252,6 +257,11 @@ void main() {
     await tester.tap(find.text('记录跟进'));
     await tester.pumpAndSettle();
     await shot('followup');
+    await tester.tap(find.text('点击语音输入').first);
+    await tester.pumpAndSettle();
+    await shot('dictation');
+    await tester.tap(find.text('完成'));
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('返回'));
     await tester.pumpAndSettle();
 

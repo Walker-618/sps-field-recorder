@@ -1,4 +1,7 @@
 import 'dart:async';
+
+import 'timed_notice.dart';
+
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -297,10 +300,7 @@ class _MeetingAudioPlayerState extends State<MeetingAudioPlayer> {
           ],
         ),
         if (message.isNotEmpty)
-          Text(
-            message,
-            style: const TextStyle(color: Colors.red, fontSize: 12),
-          ),
+          TimedNotice(message, key: ValueKey(message), error: true),
       ],
     ),
   );

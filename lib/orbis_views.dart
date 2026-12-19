@@ -107,6 +107,7 @@ extension _OrbisViews on _FieldShellState {
         await api!.get('v2/customers/$id') as Map,
       );
     }
+    if (mounted) change(() => message = pinned ? '客户已置顶。' : '已取消置顶。');
   }
 
   Future<void> orbisEditCustomer() async {

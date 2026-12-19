@@ -72,5 +72,7 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>将您主动口述的跟进内容实时转为可编辑文字；支持时优先在设备上识别。</string>
 </dict>
 </plist>

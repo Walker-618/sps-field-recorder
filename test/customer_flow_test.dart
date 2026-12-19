@@ -131,10 +131,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('选择跟进客户'), findsNothing);
     expect(find.text('客户跟进'), findsOneWidget);
-    expect(find.text('测试甲 · 保存到客户动态'), findsOneWidget);
+    expect(find.text('测试甲'), findsOneWidget);
     expect(
       tester
-          .widget<TextField>(find.widgetWithText(TextField, '这次聊了什么？客户最关心什么？'))
+          .widget<TextField>(find.byKey(const ValueKey('沟通内容')))
           .controller!
           .text,
       isEmpty,
@@ -188,5 +188,54 @@ void main() {
     expect(find.text('上次沟通约好今天核对'), findsOneWidget);
     expect(find.text('标记已完成'), findsOneWidget);
     expect(find.byKey(const ValueKey('orbis-navigation')), findsNothing);
+  });
+  testWidgets('客户详情操作常驻底部，空电话提示与跟进快速返回草稿恢复', (tester) async {
+    tester.view.physicalSize = const Size(414, 896);
+    tester.view.devicePixelRatio = 1;
+    await tester.pumpWidget(FieldApp(autoRestore: false, initialApi: fake()));
+    await tester.pumpAndSettle();
+    await nav(tester, '客户');
+    await tester.tap(find.text('测试甲'));
+    await tester.pumpAndSettle();
+    final before = tester.getCenter(find.text('记录跟进')).dy;
+    await tester.drag(find.byType(ListView).first, const Offset(0, -450));
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(find.text('记录跟进')).dy, before);
+    await tester.drag(find.byType(ListView).first, const Offset(0, 1000));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('电话'));
+    await tester.pumpAndSettle();
+    expect(find.text('尚未填写电话号码'), findsOneWidget);
+    await tester.tap(find.text('知道了'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('记录跟进'));
+    await tester.pumpAndSettle();
+    expect(find.byType(DropdownButtonFormField<String>), findsNothing);
+    await tester.enterText(find.byKey(const ValueKey('沟通内容')), '本客户未提交的跟进内容');
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('草稿已自动保存'), findsOneWidget);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(find.text('提交跟进记录')).dy, lessThan(596));
+    tester.view.resetViewInsets();
+    await tester.pumpAndSettle();
+    final submitBefore = tester.getCenter(find.text('提交跟进记录')).dy;
+    await tester.drag(find.byType(ListView), const Offset(0, -300));
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(find.text('提交跟进记录')).dy, submitBefore);
+    await tester.tap(find.byTooltip('返回'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('记录跟进'));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<TextField>(find.byKey(const ValueKey('沟通内容')))
+          .controller!
+          .text,
+      '本客户未提交的跟进内容',
+    );
+    await tester.pumpWidget(const SizedBox());
+    tester.view.resetPhysicalSize();
+    tester.view.resetDevicePixelRatio();
   });
 }

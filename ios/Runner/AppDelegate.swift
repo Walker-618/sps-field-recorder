@@ -3,6 +3,7 @@ import UIKit
 import Security
 import QuickLook
 import AVFoundation
+import Speech
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
@@ -26,6 +27,15 @@ import AVFoundation
 }
 
 final class SPSNativeBridge: NSObject, FlutterPlugin, QLPreviewControllerDataSource {
+  private let speechEngine = AVAudioEngine()
+  private var speechRequest: SFSpeechAudioBufferRecognitionRequest?
+  private var speechTask: SFSpeechRecognitionTask?
+  private var speechGeneration = UUID()
+  private var speechText = ""
+  private var speechLevel: Float = 0
+  private var speechActive = false
+  private var speechError = ""
+  private var speechTapInstalled = false
   private var previewURL: URL?
   private var audioPlayer: AVAudioPlayer?
   private let query: [String: Any] = [
@@ -39,6 +49,66 @@ final class SPSNativeBridge: NSObject, FlutterPlugin, QLPreviewControllerDataSou
   }
   func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     switch call.method {
+    case "speechStart":
+      stopSpeech()
+      let startGeneration = speechGeneration
+      guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "zh-CN")), recognizer.isAvailable else { result(FlutterError(code: "speech", message: "系统语音当前不可用，可以使用键盘输入。", details: nil)); return }
+      SFSpeechRecognizer.requestAuthorization { status in
+        guard startGeneration == self.speechGeneration else { DispatchQueue.main.async { result(FlutterError(code: "cancelled", message: "语音输入已取消。", details: nil)) }; return }
+        guard status == .authorized else { DispatchQueue.main.async { result(FlutterError(code: "speech_permission", message: "请在系统设置中允许语音识别，也可直接输入文字。", details: nil)) }; return }
+        AVAudioSession.sharedInstance().requestRecordPermission { allowed in
+          DispatchQueue.main.async {
+            guard startGeneration == self.speechGeneration else { result(FlutterError(code: "cancelled", message: "语音输入已取消。", details: nil)); return }
+            guard allowed else { result(FlutterError(code: "microphone", message: "请在系统设置中允许麦克风。", details: nil)); return }
+            do {
+              self.audioPlayer?.stop()
+              try AVAudioSession.sharedInstance().setCategory(.record, mode: .measurement, options: .duckOthers)
+              try AVAudioSession.sharedInstance().setActive(true, options: .notifyOthersOnDeactivation)
+              self.speechText = ""; self.speechLevel = 0; self.speechError = ""
+              let request = SFSpeechAudioBufferRecognitionRequest()
+              request.shouldReportPartialResults = true
+              // Prefer on-device recognition when supported; availability is handled by Apple's service.
+              if recognizer.supportsOnDeviceRecognition { request.requiresOnDeviceRecognition = true }
+              self.speechRequest = request
+              let input = self.speechEngine.inputNode
+              let format = input.outputFormat(forBus: 0)
+              guard format.sampleRate > 0, format.channelCount > 0 else { throw NSError(domain: "speech", code: 1) }
+              input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+                request.append(buffer)
+                if let samples = buffer.floatChannelData?[0], buffer.frameLength > 0 {
+                  var sum: Float = 0
+                  for i in 0..<Int(buffer.frameLength) { sum += samples[i] * samples[i] }
+                  let rms = sqrt(sum / Float(buffer.frameLength))
+                  DispatchQueue.main.async { self.speechLevel = min(1, max(0, (20 * log10(max(rms, 0.00001)) + 55) / 55)) }
+                }
+              }
+              self.speechTapInstalled = true
+              self.speechActive = true
+              let generation = self.speechGeneration
+              self.speechTask = recognizer.recognitionTask(with: request) { response, error in
+                DispatchQueue.main.async {
+                  guard generation == self.speechGeneration else { return }
+                  if let response = response { self.speechText = response.bestTranscription.formattedString }
+                  if error != nil || response?.isFinal == true {
+                    if error != nil && self.speechActive { self.speechError = "语音已结束或中断，已识别文字保留，可继续输入。" }
+                    self.stopSpeech()
+                  }
+                }
+              }
+              self.speechEngine.prepare()
+              try self.speechEngine.start()
+              result(true)
+            } catch { self.stopSpeech(); result(FlutterError(code: "speech", message: "无法启动系统语音，请重试或直接输入。", details: nil)) }
+          }
+        }
+      }
+    case "speechState": result(["text": speechText, "level": speechLevel, "active": speechActive, "error": speechError])
+    case "speechStop":
+      stopSpeech()
+      result(["text": speechText, "level": speechLevel, "active": false, "error": speechError])
+    case "openWeChat":
+      guard let url = URL(string: "weixin://") else { result(false); return }
+      DispatchQueue.main.async { UIApplication.shared.open(url, options: [:]) { result($0) } }
     case "openURL":
       guard let raw = call.arguments as? String, let url = URL(string: raw), let scheme = url.scheme, ["https", "http", "tel"].contains(scheme), url.user == nil, url.password == nil else { result(false); return }
       if scheme == "tel", raw.range(of: "^tel:\\+?[0-9]{5,20}$", options: .regularExpression) == nil { result(false); return }
@@ -110,6 +180,16 @@ final class SPSNativeBridge: NSObject, FlutterPlugin, QLPreviewControllerDataSou
       }
     default: result(FlutterMethodNotImplemented)
     }
+  }
+  private func stopSpeech() {
+    let wasActive = speechActive || speechTapInstalled
+    speechActive = false
+    speechGeneration = UUID()
+    speechEngine.stop()
+    if speechTapInstalled { speechEngine.inputNode.removeTap(onBus: 0); speechTapInstalled = false }
+    speechRequest?.endAudio(); speechTask?.cancel()
+    speechTask = nil; speechRequest = nil; speechLevel = 0
+    if wasActive { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
   }
   func numberOfPreviewItems(in controller: QLPreviewController) -> Int { previewURL == nil ? 0 : 1 }
   func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem {

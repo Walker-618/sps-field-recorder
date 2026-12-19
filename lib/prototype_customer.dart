@@ -13,6 +13,9 @@ extension _PrototypeCustomer on _FieldShellState {
     });
     await loadCustomer();
     await orbisLoadCustomers();
+    if (focus != null && mounted) {
+      change(() => message = focus ? '已标记为重点客户。' : '已取消重点客户。');
+    }
   }
 
   Future<void> pChangeStage() async {
@@ -44,17 +47,79 @@ extension _PrototypeCustomer on _FieldShellState {
   }
 
   Future<void> pContact(String key) async {
+    try {
+      await pContactAction(key);
+    } catch (_) {
+      if (mounted) change(() => message = '操作未完成，请重试或在资料中手动复制。');
+    }
+  }
+
+  Future<void> pContactAction(String key) async {
     final profile = currentCustomer['profile_jsonb'] as Map? ?? {};
     final value = profile[key]?.toString().trim() ?? '';
     if (value.isEmpty) {
-      change(
-        () =>
-            message = key == 'phone' ? '尚未记录联系电话，可在资料中补充。' : '尚未记录微信号，可在资料中补充。',
+      await showDialog<void>(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: Text(key == 'phone' ? '尚未填写电话号码' : '尚未填写微信号'),
+          content: const Text('请到客户资料中补充后再使用。'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(c),
+              child: const Text('知道了'),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+    if (key == 'wechat') {
+      await Clipboard.setData(ClipboardData(text: value));
+      if (!mounted) return;
+      await showModalBottomSheet<void>(
+        context: context,
+        showDragHandle: true,
+        useSafeArea: true,
+        builder: (c) => Padding(
+          padding: const EdgeInsets.fromLTRB(24, 4, 24, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              pText('微信号已复制', size: 23, weight: FontWeight.w600),
+              const SizedBox(height: 12),
+              SelectableText(value, style: const TextStyle(fontSize: 20)),
+              const SizedBox(height: 12),
+              const TimedNotice('打开微信后，可在搜索或添加朋友中粘贴微信号。'),
+              const SizedBox(height: 18),
+              FilledButton(
+                onPressed: () async {
+                  final ok = await LocalState.native.invokeMethod<bool>(
+                    'openWeChat',
+                  );
+                  if (ok != true && c.mounted) {
+                    ScaffoldMessenger.of(c).showSnackBar(
+                      const SnackBar(
+                        content: Text('未能打开微信，请手动打开；微信号已复制。'),
+                        showCloseIcon: true,
+                      ),
+                    );
+                  }
+                },
+                child: const Text('打开微信'),
+              ),
+              TextButton(
+                onPressed: () => Clipboard.setData(ClipboardData(text: value)),
+                child: const Text('再次复制微信号'),
+              ),
+            ],
+          ),
+        ),
       );
       return;
     }
     final phone = value.replaceAll(RegExp(r'[\s\-()]'), '');
-    if (key == 'phone' && RegExp(r'^\+?\d{5,20}$').hasMatch(phone)) {
+    if (RegExp(r'^\+?\d{5,20}$').hasMatch(phone)) {
       final opened = await LocalState.native.invokeMethod<bool>(
         'openURL',
         'tel:$phone',
@@ -62,9 +127,28 @@ extension _PrototypeCustomer on _FieldShellState {
       if (opened == true) return;
     }
     await Clipboard.setData(ClipboardData(text: value));
-    if (mounted) {
-      change(() => message = key == 'phone' ? '联系电话已复制。' : '微信号已复制。');
+    if (mounted) change(() => message = '无法直接拨号，联系电话已复制。');
+  }
+
+  Future<void> pDeleteCustomer() async {
+    if (!await confirm(
+      '删除这位客户？',
+      '客户及其会谈、跟进、待办与文档将从工作台移除，已分享链接将失效。此操作不会删除其他客户。',
+    )) {
+      return;
     }
+    await run(() async {
+      final id = selected!;
+      await api!.post('v2/customers/$id/delete', {});
+      (workspace['drafts'] as Map?)?.remove(id);
+      (workspace['plans'] as Map?)?.remove(id);
+      await saveWorkspace();
+      selected = null;
+      currentCustomer = {};
+      await refresh();
+      page = 'customers';
+      message = '客户已删除。';
+    });
   }
 
   Widget pBriefRow(String label, String value, {bool border = true}) =>
@@ -120,7 +204,16 @@ extension _PrototypeCustomer on _FieldShellState {
   );
 
   Widget prototypeCustomer() {
-    final profile = currentCustomer['profile_jsonb'] as Map? ?? {};
+    final aiBrief = currentCustomer['ai_brief'] as Map? ?? {};
+    final aiFields = aiBrief['fields'] as Map? ?? {};
+    final profile = <String, dynamic>{
+      for (final entry in aiFields.entries)
+        entry.key.toString(): (entry.value as Map?)?['value'],
+      for (final entry
+          in (currentCustomer['profile_jsonb'] as Map? ?? {}).entries)
+        if (entry.value?.toString().trim().isNotEmpty == true)
+          entry.key.toString(): entry.value,
+    };
     final labels = ['概览', '动态', '资料', '会谈'];
     final active = labels.indexOf(filter);
     final stage = currentCustomer['stage']?.toString() ?? '初次接触';
@@ -161,8 +254,8 @@ extension _PrototypeCustomer on _FieldShellState {
           ),
           pCircle(
             currentCustomer['grade'] == 'focus'
-                ? CupertinoIcons.star_fill
-                : CupertinoIcons.star,
+                ? CupertinoIcons.bookmark_fill
+                : CupertinoIcons.bookmark,
             busy
                 ? null
                 : () => run(
@@ -225,9 +318,7 @@ extension _PrototypeCustomer on _FieldShellState {
                 child: OutlinedButton.icon(
                   onPressed: busy
                       ? null
-                      : () => item.$3 == 'task'
-                            ? addTask()
-                            : run(() => pContact(item.$3)),
+                      : () => item.$3 == 'task' ? addTask() : pContact(item.$3),
                   icon: Icon(item.$1, size: 19),
                   label: Text(item.$2),
                   style: OutlinedButton.styleFrom(
@@ -314,9 +405,15 @@ extension _PrototypeCustomer on _FieldShellState {
         const SizedBox(height: 22),
         Row(
           children: [
-            pText('会前速览', size: 19, weight: FontWeight.w700),
+            pText('信息速览', size: 19, weight: FontWeight.w700),
             const Spacer(),
-            pText('客户信息 · 待核对', size: 10, color: muted),
+            pText(
+              (currentCustomer['ai_brief'] as Map?)?['status'] == 'running'
+                  ? 'AI更新中'
+                  : '动态与会谈整理',
+              size: 10,
+              color: muted,
+            ),
           ],
         ),
         const SizedBox(height: 8),
@@ -376,6 +473,30 @@ extension _PrototypeCustomer on _FieldShellState {
               ),
             ),
         ]),
+      ],
+      if (filter == '概览') ...[
+        if (aiBrief['message']?.toString().isNotEmpty == true)
+          pText(aiBrief['message'].toString(), size: 11, color: muted),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton(
+            onPressed: busy
+                ? null
+                : () => run(() async {
+                    await api!.post('v2/customers/$selected/ai-review', {});
+                    await openCustomer(selected!);
+                    message = '已检查信息速览更新状态。';
+                  }),
+            child: const Text('查看详情 / 更新信息速览'),
+          ),
+        ),
+        for (final entry in aiFields.entries)
+          if (entry.value is Map && (entry.value as Map)['evidence'] != null)
+            pText(
+              '${customerFields[entry.key] ?? entry.key} · ${(entry.value as Map)['evidence']}',
+              size: 11,
+              color: muted,
+            ),
       ],
       if (filter == '动态') ...[
         if (events.isEmpty) pEmpty('还没有客户动态', '跟进、会谈和文档会按时间保留在这里。'),
@@ -545,7 +666,12 @@ extension _PrototypeCustomer on _FieldShellState {
             ),
           ),
       ],
-      prototypeCustomerActions(),
+
+      const SizedBox(height: 24),
+      TextButton(
+        onPressed: busy ? null : pDeleteCustomer,
+        child: const Text('删除客户', style: TextStyle(color: Color(0xffa33b35))),
+      ),
     ]);
   }
 

@@ -30,12 +30,15 @@ extension _PrototypeSession on _FieldShellState {
       : '时间未提供';
   Future<void> pCopyTranscript() async {
     final s = sessionData!;
-    final content = (s['transcript_jsonb'] as List? ?? [])
-        .map(
-          (t) =>
-              '[${pTurnTime(t as Map)}] ${t['speaker']?.toString().isNotEmpty == true ? t['speaker'] : '未区分说话人'}：\n${t['text']}',
-        )
-        .join('\n\n');
+    final content =
+        (((s['slots_jsonb'] as Map?)?['__dialogue'] as List?) ??
+                s['transcript_jsonb'] as List? ??
+                [])
+            .map(
+              (t) =>
+                  '[${pTurnTime(t as Map)}] ${t['speaker']?.toString().isNotEmpty == true ? t['speaker'] : '未区分说话人'}：\n${t['text']}',
+            )
+            .join('\n\n');
     await Clipboard.setData(
       ClipboardData(
         text: '$customerName · ${stamp(s['created_at'])}\n\n$content',
@@ -84,7 +87,9 @@ extension _PrototypeSession on _FieldShellState {
         .where((v) => v.isNotEmpty)
         .take(5)
         .toList();
-    final turns = s['transcript_jsonb'] as List? ?? [];
+    final turns =
+        slots['__dialogue'] as List? ?? s['transcript_jsonb'] as List? ?? [];
+    final analysis = slots['__analysis'] as Map? ?? {};
     return list([
       const SizedBox(height: 10),
       pTitle(customerName),
@@ -99,7 +104,7 @@ extension _PrototypeSession on _FieldShellState {
         children: [
           pText('主要议题', size: 19, weight: FontWeight.w700),
           const Spacer(),
-          pBadge(status(s['status'])),
+          pStateBadge(s['status']),
         ],
       ),
       const SizedBox(height: 12),
@@ -151,7 +156,68 @@ extension _PrototypeSession on _FieldShellState {
         (i) => change(() => sessionTab = i),
         strip: true,
       ),
-      if (sessionTab == 0) ...[
+      if ([
+        'transcribing',
+        'organizing',
+        'analyzing',
+        'processing',
+        'archived',
+      ].contains(s['status'])) ...[
+        const SizedBox(height: 14),
+        pBox([
+          pText(status(s['status']), size: 17, weight: FontWeight.w600),
+          const SizedBox(height: 10),
+          const LinearProgressIndicator(minHeight: 3),
+          const SizedBox(height: 10),
+          pText('语音转写 → 对话整理 → AI分析 → 文档准备', size: 12, color: muted),
+        ]),
+      ],
+      if (s['status'] == 'analysis_failed' && analysis.isNotEmpty) ...[
+        const SizedBox(height: 14),
+        TimedNotice(s['summary']?.toString() ?? '处理失败，原音保留。', error: true),
+        TextButton(
+          onPressed: busy
+              ? null
+              : () => run(() async {
+                  await api!.analyze(sessionId!);
+                  await openSession(sessionId!);
+                }),
+          child: const Text('重试整理'),
+        ),
+      ],
+      if (s['status'] == 'insufficient') ...[
+        const SizedBox(height: 16),
+        pBox([
+          pText('本次有效信息不足', size: 19, weight: FontWeight.w600),
+          const SizedBox(height: 8),
+          pText(
+            analysis['reason']?.toString() ?? '暂不能形成可靠的完整分析。原音和文本已保留。',
+            size: 13,
+          ),
+          const SizedBox(height: 10),
+          pText('可保留本次记录并补充一次会谈，或核对后删除重录。', size: 12, color: muted),
+          TextButton(
+            onPressed: busy ? null : pDeleteSession,
+            child: const Text('删除本次并重新记录'),
+          ),
+        ]),
+      ],
+      if (sessionTab == 0 && analysis.isNotEmpty) pAnalysisSections(analysis),
+      if (sessionTab == 0 && analysis.isEmpty) ...[
+        if (s['status'] == 'ready')
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: busy
+                  ? null
+                  : () => run(() async {
+                      await api!.analyze(sessionId!);
+                      await openSession(sessionId!);
+                    }),
+              icon: const Icon(CupertinoIcons.arrow_2_circlepath, size: 16),
+              label: const Text('按新大纲更新分析'),
+            ),
+          ),
         const SizedBox(height: 22),
         pText('沟通主题总结', size: 19, weight: FontWeight.w700),
         const SizedBox(height: 10),
@@ -255,7 +321,14 @@ extension _PrototypeSession on _FieldShellState {
           ),
         ],
       ],
-      if (sessionTab == 1) ...orbisDocumentCards(),
+      if (sessionTab == 1 && s['status'] == 'ready') ...orbisDocumentCards(),
+      if (sessionTab == 1 && s['status'] != 'ready')
+        pEmpty(
+          '文档暂未就绪',
+          s['status'] == 'insufficient'
+              ? '有效信息不足时不生成看似完整的建议书，请先补充沟通内容。'
+              : '完成转写与分析后，可查看和编辑AI文档。',
+        ),
       if (sessionTab == 2) ...[
         const SizedBox(height: 18),
         Row(
@@ -268,7 +341,7 @@ extension _PrototypeSession on _FieldShellState {
             ),
           ],
         ),
-        pText('保留原音表达；未识别姓名时明确标注。', size: 11, color: muted),
+        const TimedNotice('原始转写保留；角色标注为AI辅助判断，无法确认时明确标注，未提供的时间不补猜。'),
         const SizedBox(height: 16),
         if (turns.isEmpty) pEmpty('暂未提供原音文本', '转写完成后会按实际说话人和时间点展示。'),
         for (final raw in turns) ...[
